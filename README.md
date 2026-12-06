@@ -4,7 +4,8 @@ Dictation for the Mac (and now the iPhone), built for talking to Claude Code. Ho
 
 - **Hold** Right Command to talk; release to send.
 - **Tap** it (under 0.3 s) to record hands free, then tap again to send. A *Tink* starts it and a *Pop* ends it. It sends on its own after 10 minutes.
-- Using Right Command for a shortcut (⌘Tab and so on) cancels the dictation, so shortcuts still work.
+- **Type while recording** (held or latched) to insert a path, name or symbol inline with your speech. Typed text shows in the overlay, edits with Backspace, and is never rewritten by Clean Up.
+- Using Right Command for a shortcut (⌘Tab, ⌘Space, or a quick ⌘C) still cancels a held dictation, so shortcuts keep working.
 - The key is configurable: see [Key](#key).
 - Clips that are too short or silent are dropped. Transcription models make up words for silence.
 

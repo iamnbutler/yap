@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import MetalKit
 import SwiftUI
 
@@ -29,6 +30,7 @@ final class Overlay {
         owner = recording
         hiding?.cancel()
         model.text = ""
+        model.segments = []
         model.phase = .listening
         model.started = .now
         model.stopped = nil
@@ -38,10 +40,19 @@ final class Overlay {
         show()
     }
 
-    func update(_ recording: Int, phase: OverlayModel.Phase? = nil, text: String? = nil) {
+    func update(
+        _ recording: Int, phase: OverlayModel.Phase? = nil, text: String? = nil,
+        segments: [ResolvedSegment]? = nil
+    ) {
         guard recording == owner, panel?.isVisible == true else { return }
         if let phase { model.phase = phase }
-        if let text { model.text = text }
+        if let segments {
+            model.segments = segments
+            model.text = SegmentAssembler.join(segments)
+        } else if let text {
+            model.segments = []
+            model.text = text
+        }
         renderer.active = model.phase == .listening || model.phase == .handsFree
         renderer.tint = model.tint
         if !renderer.active, model.stopped == nil { model.stopped = .now }
@@ -188,6 +199,9 @@ final class OverlayModel {
 
     var phase = Phase.listening
     var text = ""
+    /// Live spoken + typed segments while recording; empty when showing plain
+    /// text (such as the final transcript).
+    var segments: [ResolvedSegment] = []
     var started = Date.now
     /// When the recording ended; the clock stops there.
     var stopped: Date?
@@ -246,12 +260,19 @@ struct OverlayView: View {
                 Rectangle()
                     .fill(Palette.edge)
                     .frame(height: 1)
-                Text(tail)
-                    .font(.system(size: 14))
-                    .lineSpacing(3)
-                    .foregroundStyle(Palette.cream.opacity(model.phase == .typed ? 1 : 0.6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                if model.segments.isEmpty {
+                    Text(tail)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .foregroundStyle(Palette.cream.opacity(model.phase == .typed ? 1 : 0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(styledTail)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -270,6 +291,31 @@ struct OverlayView: View {
     private var tail: String {
         guard model.text.count > Self.shown else { return model.text }
         return "…" + model.text.suffix(Self.shown)
+    }
+
+    /// Renders inline typed runs brighter and monospaced alongside the muted
+    /// live spoken transcript, truncated to the same trailing window as `tail`.
+    private var styledTail: AttributedString {
+        var full = AttributedString()
+        let spokenColor = Palette.cream.opacity(model.phase == .typed ? 1 : 0.6)
+        for part in SegmentAssembler.parts(model.segments) {
+            var span = AttributedString(part.text)
+            if part.isTyped {
+                span.font = .system(size: 13.5, weight: .medium, design: .monospaced)
+                span.foregroundColor = Palette.cream
+            } else {
+                span.font = .system(size: 14)
+                span.foregroundColor = spokenColor
+            }
+            full.append(span)
+        }
+        let total = full.characters.count
+        guard total > Self.shown else { return full }
+        let start = full.characters.index(full.endIndex, offsetBy: -Self.shown)
+        var ellipsis = AttributedString("…")
+        ellipsis.font = .system(size: 14)
+        ellipsis.foregroundColor = spokenColor
+        return ellipsis + AttributedString(full[start..<full.endIndex])
     }
 
     private var label: String {

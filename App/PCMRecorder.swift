@@ -42,6 +42,20 @@ final class PCMRecorder: Sendable {
         data.withLock { $0.count > offset ? $0.subdata(in: offset..<$0.count) : Data() }
     }
 
+    /// Bytes recorded so far, without copying the buffer.
+    var byteCount: Int {
+        data.withLock { $0.count }
+    }
+
+    /// A clamped byte slice of the recording, without taking it.
+    func recorded(in range: Range<Int>) -> Data {
+        data.withLock { data in
+            let lower = max(0, min(range.lowerBound, data.count))
+            let upper = max(lower, min(range.upperBound, data.count))
+            return upper > lower ? data.subdata(in: lower..<upper) : Data()
+        }
+    }
+
     func take() -> Data {
         data.withLock { data in
             defer { data = Data() }

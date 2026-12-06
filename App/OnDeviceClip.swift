@@ -17,13 +17,15 @@ final class OnDeviceClip {
     /// Bytes of the recording already handed to the transcriber.
     private var fed = 0
 
-    /// Starts transcribing what `recorder` records. `show` gets what has been
-    /// heard so far, each time it changes.
+    /// Starts transcribing what `recorder` records from `startOffset`. `show`
+    /// gets what has been heard so far, each time it changes.
     init(
         recorder: PCMRecorder, format: AVAudioFormat, terms: [String],
+        startOffset: Int = 0,
         show: @escaping @MainActor (String) -> Void
     ) {
         self.format = format
+        self.fed = startOffset
         ready = Task { try await OnDeviceTranscription(terms: terms, inputFormat: format) }
         feeding = Task { [weak self] in
             guard let transcriber = try? await self?.ready.value else { return }
@@ -37,13 +39,22 @@ final class OnDeviceClip {
         }
     }
 
-    /// The whole clip's text. `samples` is the full recording, as the
-    /// recorder hands it over at the end; the part not yet fed goes in first.
-    func finish(_ samples: Data) async throws -> String {
+    /// The clip's text up to `end` (defaults to the whole recording).
+    /// `samples` is the recording from byte 0; any bytes between `fed` and
+    /// `end` go in first. Set `padTrailingSilence` when cutting mid-recording
+    /// so the final syllable isn't clipped.
+    func finish(
+        _ samples: Data, upTo end: Int? = nil, padTrailingSilence: Bool = false
+    ) async throws -> String {
         feeding?.cancel()
         let transcriber = try await ready.value
-        if fed < samples.count {
-            feed(samples.subdata(in: fed..<samples.count), to: transcriber)
+        let limit = min(end ?? samples.count, samples.count)
+        if fed < limit {
+            feed(samples.subdata(in: fed..<limit), to: transcriber)
+        }
+        if padTrailingSilence {
+            let silenceBytes = Int(format.sampleRate * 0.2) * MemoryLayout<Int16>.size
+            feed(Data(count: silenceBytes), to: transcriber)
         }
         return try await transcriber.finish()
     }
