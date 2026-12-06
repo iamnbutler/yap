@@ -126,6 +126,9 @@ final class Yap {
     @ObservationIgnored private var clip: OnDeviceClip?
     @ObservationIgnored private var demo: Overlay?
     @ObservationIgnored private var target: NSRunningApplication?
+    /// Caret context captured at key-down as a fallback if the target app loses
+    /// focus before typing; a fresh read right before typing takes precedence.
+    @ObservationIgnored private var contextSnapshot: Task<CaretContext?, Never>?
     @ObservationIgnored private var chorded = false
     @ObservationIgnored private var pressedAt = ContinuousClock.now
     /// Bumped by every recording, so the latch limit never ends a newer one.
@@ -314,6 +317,16 @@ final class Yap {
 
         recording += 1
         target = NSWorkspace.shared.frontmostApplication
+        contextSnapshot?.cancel()
+        if let target {
+            let pid = target.processIdentifier
+            let name = target.localizedName
+            contextSnapshot = Task {
+                await CaretContextReader.read(from: pid, appName: name, phase: "key-down")
+            }
+        } else {
+            contextSnapshot = nil
+        }
         recorder.reset()
 
         guard
@@ -341,6 +354,8 @@ final class Yap {
                 startLive()
             }
         } catch {
+            contextSnapshot?.cancel()
+            contextSnapshot = nil
             detail = "Microphone failed: \(error.localizedDescription)"
             state = .idle
         }
@@ -354,6 +369,8 @@ final class Yap {
             if latched { return }
             capture.stop()
             recorder.reset()
+            contextSnapshot?.cancel()
+            contextSnapshot = nil
             stopLive()
             return finish(ready)
         }
@@ -383,6 +400,8 @@ final class Yap {
         live = nil
         let clip = clip
         self.clip = nil
+        let contextSnapshot = contextSnapshot
+        self.contextSnapshot = nil
         state = .idle
         let samples = recorder.take()
         let seconds = Double(samples.count) / 2 / Self.sampleRate
@@ -391,16 +410,19 @@ final class Yap {
 
         guard seconds >= Self.minimumSeconds else {
             clip?.cancel()
+            contextSnapshot?.cancel()
             overlay.hide(shown)
             return finish("Too short to send")
         }
         guard PCMRecorder.peak(of: samples) >= Self.silencePeak else {
             clip?.cancel()
+            contextSnapshot?.cancel()
             overlay.hide(shown)
             return finish("Heard nothing")
         }
         guard let pid = target?.processIdentifier else {
             clip?.cancel()
+            contextSnapshot?.cancel()
             overlay.hide(shown)
             return finish("No app to type into")
         }
@@ -476,13 +498,32 @@ final class Yap {
 
                 var transcript = Transcript(text: text, app: app)
                 // Cancelled while in flight: not typed, but still kept.
-                guard turn == self.turn else { return remember(transcript) }
+                guard turn == self.turn else {
+                    contextSnapshot?.cancel()
+                    return remember(transcript)
+                }
                 overlay.update(shown, text: text)
+                // Apply context rules after Refiner + dictionary rather than
+                // feeding surrounding text into the LLM: works when cleanup is
+                // off or rejected by Refiner.accepts, never leaks document text
+                // to OpenAI, and uses fresh caret context right before typing.
+                let liveContext = await CaretContextReader.read(
+                    from: pid, appName: app, phase: "pre-type")
+                let caretContext: CaretContext?
+                if let liveContext {
+                    contextSnapshot?.cancel()
+                    caretContext = liveContext
+                } else if let contextSnapshot {
+                    caretContext = await contextSnapshot.value
+                } else {
+                    caretContext = nil
+                }
+                guard turn == self.turn else { return remember(transcript) }
+                let protectedTerms = dictionary.terms + dictionary.fixes.map(\.written)
+                let toType = CaretContext.format(
+                    text, in: caretContext, submit: submits, protectedTerms: protectedTerms)
                 do {
-                    // A trailing space so the next dictation does not fuse
-                    // onto this one's last word.
-                    try await TextInjector.type(
-                        submits ? text : text + " ", into: pid, submit: submits)
+                    try await TextInjector.type(toType, into: pid, submit: submits)
                     transcript.typed = true
                     overlay.update(shown, phase: .typed)
                     overlay.hide(shown, after: .seconds(1.5))
@@ -575,6 +616,8 @@ final class Yap {
     private func cancel() {
         turn += 1
         latched = false
+        contextSnapshot?.cancel()
+        contextSnapshot = nil
         if state == .recording { capture.stop() }
         stopLive()
         state = .idle
