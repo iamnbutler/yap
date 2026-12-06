@@ -124,6 +124,9 @@ final class Yap {
     /// Transcribes on the Mac as you talk, when that is the engine; its
     /// preview feeds the overlay, and its result is what gets typed.
     @ObservationIgnored private var clip: OnDeviceClip?
+    /// Tracks inline typed runs and segmented transcription for the active
+    /// recording.
+    @ObservationIgnored private var inline: InlineSession?
     @ObservationIgnored private var demo: Overlay?
     @ObservationIgnored private var target: NSRunningApplication?
     /// Caret context captured at key-down as a fallback if the target app loses
@@ -224,6 +227,12 @@ final class Yap {
         key.onDown = { [weak self] in self?.begin() }
         key.onUp = { [weak self] in self?.end() }
         key.onChord = { [weak self] in self?.chorded = true }
+        key.recordingContext = { [weak self] in
+            guard let self, self.state == .recording, let inline = self.inline else { return nil }
+            let held = Self.seconds(self.pressedAt.duration(to: .now))
+            return inline.keyContext(recorder: self.recorder, latched: self.latched, heldSeconds: held)
+        }
+        key.onInlineKey = { [weak self] event in self?.handleInlineKey(event) }
         key.start()
         watchConfig()
         refreshModels()
@@ -306,6 +315,7 @@ final class Yap {
     /// System Settings.
     func refreshTrust() {
         trusted = PushToTalk.ensureAccessibilityPermission(prompt: false)
+        if trusted { key.ensureEventTap() }
     }
 
     private func begin() {
@@ -315,6 +325,8 @@ final class Yap {
         // The press that will end a latched recording; key-up does the rest.
         guard state != .recording else { return }
 
+        key.ensureEventTap()
+        key.resetTypingState()
         recording += 1
         target = NSWorkspace.shared.frontmostApplication
         contextSnapshot?.cancel()
@@ -340,15 +352,27 @@ final class Yap {
             }
             state = .recording
             detail = "Listening…"
+            let terms = DictationDictionary.load().terms
+            let session = InlineSession(
+                sampleRate: Self.sampleRate, silencePeak: Self.silencePeak,
+                minimumSeconds: Self.minimumSeconds, format: format,
+                terms: terms, engine: config.engine)
+            inline = session
             if config.overlay { overlay.begin(recording) }
             if config.engine == .onDevice {
                 let shown = recording
                 let showing = config.overlay
                 clip = OnDeviceClip(
-                    recorder: recorder, format: format, terms: DictationDictionary.load().terms
+                    recorder: recorder, format: format, terms: terms
                 ) { [weak self] text in
-                    guard showing, let self, self.recording == shown, self.state == .recording else { return }
-                    self.overlay.update(shown, text: text)
+                    guard let self, self.recording == shown, self.state == .recording else { return }
+                    session.setSpokenPreview(text, segment: 0)
+                    guard showing else { return }
+                    if session.hasTyped {
+                        self.overlay.update(shown, segments: session.previewSegments())
+                    } else {
+                        self.overlay.update(shown, text: text)
+                    }
                 }
             } else if config.overlay {
                 startLive()
@@ -359,6 +383,24 @@ final class Yap {
             detail = "Microphone failed: \(error.localizedDescription)"
             state = .idle
         }
+    }
+
+    private func handleInlineKey(_ event: PushToTalk.KeyEvent) {
+        guard state == .recording, let session = inline else { return }
+        let shown = recording
+        let showing = config.overlay
+        session.handleKey(
+            event,
+            recorder: recorder,
+            takeInitialClip: {
+                let initial = self.clip
+                self.clip = nil
+                return initial
+            },
+            onPreview: { [weak self] segments in
+                guard showing, let self, self.recording == shown, self.state == .recording else { return }
+                self.overlay.update(shown, segments: segments)
+            })
     }
 
     private func end() {
@@ -402,26 +444,35 @@ final class Yap {
         self.clip = nil
         let contextSnapshot = contextSnapshot
         self.contextSnapshot = nil
+        let inline = inline
+        self.inline = nil
+        key.resetTypingState()
+        let hasTyped = inline?.hasTyped == true
+        let sendJob = hasTyped ? inline?.finishForSend() : nil
+        if !hasTyped { inline?.cancel() }
         state = .idle
         let samples = recorder.take()
         let seconds = Double(samples.count) / 2 / Self.sampleRate
         let shown = recording
         let overlay = overlay
 
-        guard seconds >= Self.minimumSeconds else {
-            clip?.cancel()
-            contextSnapshot?.cancel()
-            overlay.hide(shown)
-            return finish("Too short to send")
-        }
-        guard PCMRecorder.peak(of: samples) >= Self.silencePeak else {
-            clip?.cancel()
-            contextSnapshot?.cancel()
-            overlay.hide(shown)
-            return finish("Heard nothing")
+        if !hasTyped {
+            guard seconds >= Self.minimumSeconds else {
+                clip?.cancel()
+                contextSnapshot?.cancel()
+                overlay.hide(shown)
+                return finish("Too short to send")
+            }
+            guard PCMRecorder.peak(of: samples) >= Self.silencePeak else {
+                clip?.cancel()
+                contextSnapshot?.cancel()
+                overlay.hide(shown)
+                return finish("Heard nothing")
+            }
         }
         guard let pid = target?.processIdentifier else {
             clip?.cancel()
+            sendJob?.cancelClips()
             contextSnapshot?.cancel()
             overlay.hide(shown)
             return finish("No app to type into")
@@ -469,30 +520,42 @@ final class Yap {
                 var failure: (any Error)?
                 var text = ""
                 var used = config.engine
-                for (engine, transcribe) in engines {
-                    do {
-                        text = try await transcribe().trimmingCharacters(in: .whitespacesAndNewlines)
-                        used = engine
-                        if !text.isEmpty { break }
-                    } catch {
-                        if failure == nil { failure = error }
+                if let sendJob {
+                    (text, used, failure) = try await sendJob.transcribe(
+                        samples: samples, primary: config.engine, dictionary: dictionary,
+                        model: model, cleanup: config.cleanup
+                    ) { self.detail = $0 }
+                } else {
+                    for (engine, transcribe) in engines {
+                        do {
+                            text = try await transcribe().trimmingCharacters(in: .whitespacesAndNewlines)
+                            used = engine
+                            if !text.isEmpty { break }
+                        } catch {
+                            if failure == nil { failure = error }
+                        }
+                    }
+                    guard !text.isEmpty else {
+                        overlay.hide(shown)
+                        if let failure { throw failure }
+                        return finish("Heard nothing")
+                    }
+                    if config.cleanup != .off {
+                        detail = "Cleaning up…"
+                        let refined = await Refiner.refine(
+                            text, terms: dictionary.terms, with: config.cleanup,
+                            // Only for OpenAI's clean-up: reading the Keychain
+                            // can ask the user, and Apple Intelligence needs no key.
+                            apiKey: config.cleanup == .openAIFast || config.cleanup == .openAISmart
+                                ? try? Secrets.openAIAPIKey() : nil)
+                        // Fixes again after: the refiner may respell a word they fix.
+                        text = dictionary.apply(to: refined).trimmingCharacters(in: .whitespacesAndNewlines)
                     }
                 }
                 guard !text.isEmpty else {
                     overlay.hide(shown)
                     if let failure { throw failure }
                     return finish("Heard nothing")
-                }
-                if config.cleanup != .off {
-                    detail = "Cleaning up…"
-                    let refined = await Refiner.refine(
-                        text, terms: dictionary.terms, with: config.cleanup,
-                        // Only for OpenAI's clean-up: reading the Keychain
-                        // can ask the user, and Apple Intelligence needs no key.
-                        apiKey: config.cleanup == .openAIFast || config.cleanup == .openAISmart
-                            ? try? Secrets.openAIAPIKey() : nil)
-                    // Fixes again after: the refiner may respell a word they fix.
-                    text = dictionary.apply(to: refined).trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 let elapsed = started.duration(to: .now)
 
@@ -519,7 +582,10 @@ final class Yap {
                     caretContext = nil
                 }
                 guard turn == self.turn else { return remember(transcript) }
-                let protectedTerms = dictionary.terms + dictionary.fixes.map(\.written)
+                let protectedTerms =
+                    dictionary.terms
+                    + dictionary.fixes.map(\.written)
+                    + (sendJob?.buffer.runs.map(\.text) ?? [])
                 let toType = CaretContext.format(
                     text, in: caretContext, submit: submits, protectedTerms: protectedTerms)
                 do {
@@ -566,31 +632,70 @@ final class Yap {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, self.recording == shown, self.state == .recording else { return }
 
-                var pending = self.recorder.recorded(after: offset)
-                var taken = 0
-                while let cut = Chunker.boundary(in: pending, sampleRate: Self.sampleRate) {
-                    taken += cut * 2
-                    pending = pending.subdata(in: cut * 2..<pending.count)
+                let segment: Int
+                let chunk: Data
+                let nextOffset: Int
+                if let session = self.inline, session.hasTyped {
+                    switch session.liveSpan(from: offset) {
+                    case .skipTo(let target):
+                        offset = target
+                        continue
+                    case .flushBeforeRun(let seg, let endByte, let afterRun):
+                        segment = seg
+                        chunk = self.recorder.recorded(in: offset..<endByte)
+                        nextOffset = afterRun
+                    case .open(let seg):
+                        var pending = self.recorder.recorded(after: offset)
+                        var taken = 0
+                        while let cut = Chunker.boundary(in: pending, sampleRate: Self.sampleRate) {
+                            taken += cut * 2
+                            pending = pending.subdata(in: cut * 2..<pending.count)
+                        }
+                        guard taken > 0 else { continue }
+                        segment = seg
+                        chunk = Data(self.recorder.recorded(after: offset).prefix(taken))
+                        nextOffset = offset + taken
+                    }
+                } else {
+                    var pending = self.recorder.recorded(after: offset)
+                    var taken = 0
+                    while let cut = Chunker.boundary(in: pending, sampleRate: Self.sampleRate) {
+                        taken += cut * 2
+                        pending = pending.subdata(in: cut * 2..<pending.count)
+                    }
+                    guard taken > 0 else { continue }
+                    segment = 0
+                    chunk = Data(self.recorder.recorded(after: offset).prefix(taken))
+                    nextOffset = offset + taken
                 }
-                guard taken > 0 else { continue }
-                let chunk = self.recorder.recorded(after: offset).prefix(taken)
-                offset += taken
+                offset = nextOffset
                 self.overlay.mark(shown, at: Double(offset) / 2 / Self.sampleRate)
-                guard PCMRecorder.peak(of: chunk) >= Self.silencePeak,
+                guard Double(chunk.count) / 2 / Self.sampleRate >= Self.minimumSeconds,
+                    PCMRecorder.peak(of: chunk) >= Self.silencePeak,
                     let apiKey = try? Secrets.openAIAPIKey()
                 else { continue }
 
+                let previous = self.inline?.livePromptContext(before: segment) ?? heard.joined(separator: " ")
                 let client = OpenAITranscription(
                     apiKey: apiKey, model: model,
-                    prompt: Self.livePrompt(dictionary, after: heard.joined(separator: " ")))
+                    prompt: Self.livePrompt(dictionary, after: previous))
                 guard
                     let text = try? await client.transcribe(
-                        wav: WAV.pcm16(Data(chunk), sampleRate: Int(Self.sampleRate)))
+                        wav: WAV.pcm16(chunk, sampleRate: Int(Self.sampleRate)))
                 else { continue }
                 let fixed = dictionary.apply(to: text).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !Task.isCancelled, self.recording == shown, !fixed.isEmpty else { continue }
                 heard.append(fixed)
-                self.overlay.update(shown, text: heard.joined(separator: " "))
+                if let session = self.inline {
+                    session.appendOpenAIPreview(fixed, segment: segment)
+                    if session.hasTyped {
+                        self.overlay.update(shown, segments: session.previewSegments())
+                    } else {
+                        self.overlay.update(shown, text: heard.joined(separator: " "))
+                    }
+                } else {
+                    self.overlay.update(shown, text: heard.joined(separator: " "))
+                }
             }
         }
     }
@@ -600,6 +705,9 @@ final class Yap {
         live = nil
         clip?.cancel()
         clip = nil
+        inline?.cancel()
+        inline = nil
+        key.resetTypingState()
         overlay.hide(recording)
     }
 
@@ -643,5 +751,9 @@ final class Yap {
         let ms = duration.components.seconds * 1000
             + duration.components.attoseconds / 1_000_000_000_000_000
         return "\(ms)ms"
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 }
