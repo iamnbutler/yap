@@ -68,9 +68,11 @@ testflight: check-root generate ## Archive the iPhone app and upload it to TestF
 		-exportOptionsPlist iOS/ExportOptions.plist -exportPath .build/release/export \
 		-allowProvisioningUpdates
 
-# The notarytool keychain profile. "hob" holds the team's App Store Connect
-# credentials, which notarize any app of team 8S43JJMN6B.
-NOTARY_PROFILE ?= hob
+# The notarytool keychain profile: Yap's own App Store Connect API key
+# (Developer role, team 8S43JJMN6B). Profiles can't be exported, so on a new
+# Mac recreate it from the key in 1Password (Dev vault, "Yap notarization"):
+#   xcrun notarytool store-credentials yap --key AuthKey_<id>.p8 --key-id <id> --issuer <issuer>
+NOTARY_PROFILE ?= yap
 
 # Releases are cut from a pushed tag on main, so the GitHub release, its tag
 # and the zip all name the same commit. The zip is stapled, so a download
