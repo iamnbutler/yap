@@ -8,9 +8,9 @@ static NSString *encode(const voice::Study &s){
         auto v=r.score;auto measure=r.sample;
         [a addObject:@[@(unsigned(r.state)),@(v.reads),@(v.words),@(v.base),@(v.local),@(v.delivered),
             @(v.first),@(v.tail),@(v.exact),@(v.terms),@(v.named),
-            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed)]];
+            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed),@(measure.onset),@(measure.drain)]];
     }
-    auto b=[NSJSONSerialization dataWithJSONObject:@[@2,@(s.page),a] options:0 error:nil];
+    auto b=[NSJSONSerialization dataWithJSONObject:@[@3,@(s.page),a] options:0 error:nil];
     return [[NSString alloc]initWithData:b encoding:NSUTF8StringEncoding];
 }
 static bool decode(NSString *text,voice::Study &s){
@@ -21,7 +21,7 @@ static bool decode(NSString *text,voice::Study &s){
     NSArray *top=parsed;
     auto number=[](id x){return [x isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)x)!=CFBooleanGetTypeID();};
     if(!number(top[0])||!number(top[1]))return false;
-    unsigned width=[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
+    unsigned width=[top[0] isEqual:@3]?22:[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
     if(!width||![top[2] isKindOfClass:NSArray.class]||[top[2] count]!=50)return false;
     voice::Study next;
     next.page=[top[1] unsignedIntValue];if(next.page>=50||[top[1] doubleValue]!=next.page)return false;
@@ -29,7 +29,7 @@ static bool decode(NSString *text,voice::Study &s){
     for(unsigned k=0;k<50;k++){
         NSArray *r=rows[k];
         if(![r isKindOfClass:NSArray.class]||r.count!=width)return false;
-        unsigned a[20]{};
+        unsigned a[22]{};
         for(unsigned j=0;j<width;j++){
             if(!number(r[j])||[r[j] integerValue]<0||[r[j] doubleValue]>1000000||[r[j] doubleValue]!=[r[j] unsignedIntValue])return false;
             a[j]=[r[j] unsignedIntValue];
@@ -39,7 +39,7 @@ static bool decode(NSString *text,voice::Study &s){
         if(a[1]&&(a[2]!=voice::tokens(voice::list[k].text).size()||a[9]!=!voice::list[k].term.empty()))return false;
         if(!a[1]&&std::any_of(a+2,a+11,[](auto v){return v!=0;}))return false;
         next.rows[k]={static_cast<voice::State>(a[0]),{a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]},
-            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19]}};
+            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19],a[20],a[21]}};
         if(!next.rows[k].sample.valid(a[1]))return false;
     }
     s=next;return true;
@@ -59,7 +59,7 @@ static NSString* report(const voice::Study& s){
 static NSString *paired(const voice::Study& s){
     struct Row{unsigned n=0,words=0,apple=0,raw=0,final=0;};
     Row table[6];
-    std::vector<unsigned> apple,native,level,first,finish;
+    std::vector<unsigned> apple,native,level,first,finish,onset,drain;
     unsigned observed=0,available=0,assisted=0,attempts=0,primary=0;
     for(unsigned i=0;i<50;++i){
         if(!s.measured(i))continue;
@@ -70,6 +70,8 @@ static NSString *paired(const voice::Study& s){
         if(m.level)level.push_back(m.level-1);
         if(m.first)first.push_back(m.first-1);
         if(m.finish)finish.push_back(m.finish-1);
+        if(m.onset)onset.push_back(m.onset-1);
+        if(m.drain)drain.push_back(m.drain-1);
         if(m.cloud)++attempts;
         if(m.cloud>=2)++available;
         if(m.cloud==3)++assisted;
@@ -98,7 +100,8 @@ static NSString *paired(const voice::Study& s){
     if(apple.size())[out appendFormat:@"\nMedian after stop    Apple %@    Yap ready %@\n",median(apple),median(native)];
     else [out appendString:@"\nNo pairs yet. Read with Parakeet to compare.\n"];
     [out appendFormat:@"\nMeasured %u    Parakeet %u    Paired %u\n",observed,primary,table[5].n];
-    [out appendFormat:@"Level %@    First result %@    Finish %@\n",median(level,true),median(first),median(finish)];
+    [out appendFormat:@"Level %@    Read → words %@    Finish %@\n",median(level,true),median(first),median(finish)];
+    if(drain.size())[out appendFormat:@"Option → audio %@ (%zu)    Option → read %@ (%zu)\n",median(onset),onset.size(),median(drain),drain.size()];
     [out appendFormat:@"Cloud on %u    Draft received %u    Changed %u",attempts,available,assisted];
     return out;
 }
@@ -186,6 +189,10 @@ static void sampled(voice::Readout& row,const Session& s,const string& result){
     if(engine.tape.frames&&takeClock.energy>0&&std::isfinite(takeClock.energy))
         m.level=1+unsigned(std::clamp(lround(-10*std::log10(takeClock.energy/engine.tape.frames)),0l,120l));
     if(takeClock.mic>0&&takeClock.text>0)m.first=milliseconds(takeClock.text-takeClock.mic);
+    if(takeClock.token==s.gate.token&&takeClock.key>0&&takeClock.mic>0){
+        m.onset=milliseconds(takeClock.render-takeClock.key);
+        m.drain=milliseconds(takeClock.mic-takeClock.key);
+    }
     m.finish=milliseconds(takeClock.final-takeClock.stop);
     if(!m.finish){m={};release();return;}
     if(m.source==2&&r.errors){

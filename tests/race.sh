@@ -10,6 +10,13 @@ if compile -fsyntax-only "$work/race.cpp" >"$work/diagnostics" 2>&1;then exit 2;
 grep -q 'nonblocking' "$work/diagnostics" && grep -q 'malloc' "$work/diagnostics" || { cat "$work/diagnostics";exit 2; }
 echo 'Rejected allocation during capture'
 cp tests/race.cpp "$work/"
+for condition in 'end' 'true';do
+ sed "s/if(!end)firstHost.store/if($condition)firstHost.store/" src/ingress.hpp >"$work/ingress.hpp"
+ compile "$work/race.cpp" -o "$work/race"
+ code=0;"$work/race" >"$work/log" 2>&1 || code=$?
+ test "$code" = 11 || { echo "Accepted faulty first timestamp rule $condition";exit 4; }
+ echo "Rejected timestamp overwrite or loss ($condition)"
+done
 export TSAN_OPTIONS=halt_on_error=1:exitcode=66:abort_on_error=0:symbolize=0:ignore_interceptors_accesses=0
 for mode in original publish recycle;do
  case "$mode" in

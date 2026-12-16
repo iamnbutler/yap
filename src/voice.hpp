@@ -122,11 +122,11 @@ inline Score score(Prompt p,string_view before,string_view normalized,string_vie
 }
 enum class State : unsigned { Empty,Read,Rephrased,Edited,Skipped };
 struct Sample {
-    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0;
+    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0,onset=0,drain=0;
     bool valid(bool read)const{
-        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed;
+        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed&&!onset&&!drain;
         return read&&source<=2&&cloud<=3&&level<=121&&finish&&
-            bool(apple)==bool(elapsed)&&(!apple||source==2);
+            bool(apple)==bool(elapsed)&&(!apple||source==2)&&onset<=drain;
     }
 };
 struct Readout {

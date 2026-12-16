@@ -45,6 +45,8 @@ If Parakeet returns an uncertain C and the local recognizers have evidence of pl
 
 Yap keeps repetitions, filler words and spacing inside quoted speech when the recognizer supplies quote marks or backticks. You can also type an exact phrase or replace selected words during a recording.
 
+**Last Take Timings** separates Option down, the microphone request, the [system timestamp on the first audio buffer](https://developer.apple.com/documentation/avfaudio/avaudiosinknodereceiverblock), and when Yap reads that buffer. Voice Check reports both delays from Option down with sample counts. Unavailable measurements are omitted from medians. The handoff time measures when Yap sends text. Only the destination can observe when that text appears.
+
 ## Privacy
 
 - Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.

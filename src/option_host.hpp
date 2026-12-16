@@ -24,23 +24,24 @@ static void dropPrimer(){
     if(!priming)return;
     priming=false;stopAudio();
 }
-static void optionAction(bool valid,bool released,unsigned age){
+static void optionAction(bool valid,bool released,unsigned age,double release=0){
+    auto down=optionAt;
     auto act=optionStep(press,engine.session.gate,valid,released,age,demo);
     if(!valid||released)disarm();
     switch(act){
-        case Effect::Tap:start();break;
+        case Effect::Tap:start(false,false,down);break;
         case Effect::Begin:
-            start(true);
+            start(true,false,down);
             if(live())press={Trigger::Pressed,engine.session.gate.token};
             else disarm();
             break;
         case Effect::Late:
             if(priming&&mic&&mic->head.load(std::memory_order_acquire)){
-                start(true,true);
-                if(live())finish();
+                start(true,true,down);
+                if(live())finish(release);
             }
             break;
-        case Effect::Send:finish();break;
+        case Effect::Send:finish(release);break;
         case Effect::Cancel:discardTake();break;
         case Effect::ClosePreview:hide();break;
         case Effect::Latch:
@@ -111,7 +112,7 @@ static void optionFlags(unsigned key,NSEventModifierFlags mods,double timestamp)
     if(!gesture.held)return;
     bool valid=releaseOption(gesture,key,false,chord)&&(testing||!interrupted())&&timestamp>=optionAt;
     auto ms=unsigned(std::clamp((timestamp-optionAt)*1000.+.0001,0.,10000000.));
-    optionAction(valid,true,ms);
+    optionAction(valid,true,ms,timestamp);
 }
 static void optionEvent(NSEvent *event){
     if(!live()&&dictionaryWindow&&(dictionaryWindow.window.keyWindow||dictionaryWindow.window.attachedSheet)){

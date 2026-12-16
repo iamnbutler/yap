@@ -6,7 +6,7 @@
 #include "ingress.hpp"
 using Queue=yap::Ingress<256>;
 static bool push(Queue &queue,const float *samples,unsigned n) noexcept [[clang::nonblocking]] {
-    return queue.push(samples,n);
+    return queue.push(samples,n,1000u+unsigned(samples[0]));
 }
 int main(){
     Queue q;
@@ -25,7 +25,7 @@ int main(){
     });
     unsigned next=0;
     while(next<total){
-        if(!q.drain([&](auto span){for(float x:span)if(x!=float(next++))std::abort();}))std::abort();
+        if(!q.drain([&](auto span){if(q.firstHost.load(std::memory_order_relaxed)!=1000)std::_Exit(11);for(float x:span)if(x!=float(next++))std::abort();}))std::abort();
         std::this_thread::yield();
     }
     writer.join();

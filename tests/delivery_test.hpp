@@ -158,17 +158,23 @@ static int deliveryTest(){
             if(!begin(spokenFixture?nil:@"Timing probe.")){timedOk=false;break;}
             ready.take(beginAt);
             command('r');
+            double injected=0;
             if(spokenFixture){
                 auto hz=pcm.format.sampleRate;
                 mic=std::make_shared<Ingress<>>();mic->hz.store(hz);
                 auto receiverBlock=::receiver(mic);
                 double origin=CACurrentMediaTime();
+                mic->requested=origin;
+                if(i%2==0)injected=origin;
                 for(unsigned pos=0;pos<pcm.frameLength;)@autoreleasepool{
                     unsigned n=std::min(unsigned(pcm.frameLength-pos),unsigned(hz*.01));
                     auto wait=origin+(pos+n)/hz-CACurrentMediaTime();
                     if(wait>0)pump(wait);
                     AudioBufferList list={1,{{1,UInt32(sizeof(float)*n),pcm.floatChannelData[0]+pos}}};
-                    receiverBlock(nullptr,n,&list);
+                    AudioTimeStamp stamp{};
+                    stamp.mHostTime=[AVAudioTime hostTimeForSeconds:origin+pos/hz];
+                    if(pos||injected)stamp.mFlags=kAudioTimeStampHostTimeValid;
+                    receiverBlock(&stamp,n,&list);
                     if(pos+n<pcm.frameLength&&!drainInput()){timedOk=false;break;}
                     pos+=n;
                 }
@@ -192,6 +198,8 @@ static int deliveryTest(){
             auto record=lastClock;
             if(!record.token||record.hidden<record.stop||record.final<record.stop||
                record.handed<record.final||record.handed<received||timingMenu(record).numberOfItems<5){timedOk=false;break;}
+            if(std::abs(record.render-injected)>.000001||bool(record.requested)!=bool(spokenFixture)||
+               (spokenFixture&&record.mic<record.requested)){timedOk=false;break;}
             if(spokenFixture&&local::ready!=record.parakeet){timedOk=false;break;}
             final.ms.push_back((record.final-endAt)*1000);
             dismiss.ms.push_back(1000*(hiddenAt-endAt));delivery.ms.push_back(1000*(received-endAt));

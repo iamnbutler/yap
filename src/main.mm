@@ -21,6 +21,17 @@ struct Timings {
     double start=0,order=0,display=0,mic=0,text=0,network=0,stop=0,hidden=0,final=0,handed=0;
     bool parakeet=false;
     double energy=0;
+    double key=0,release=0,requested=0,render=0;
+    static double event(double stamp,double action){
+        return stamp>0&&action>=stamp&&action-stamp<=4.?stamp:0;
+    }
+    void input(double open,double host,double drain){
+        if(mic||!token||!(drain>=start&&start>0))return;
+        mic=drain;
+        if(!(open>0&&open<=drain))return;
+        requested=open;
+        if(host>0&&host>=key&&host>=open-.25&&host<=drain)render=host;
+    }
 };
 static Timings takeClock,lastClock;
 static std::atomic<uint64_t> frameEpoch=0;
@@ -244,7 +255,7 @@ static void beganReading(Token);
 static void finishedReading(Token,NSString *);
 static void cancelReading(NSString *);
 static void toggle();
-static void finish();
+static void finish(double release=0);
 static void syncEditor(bool user=false);
 static void textChange(NSString *);
 static bool drainInput();
@@ -894,9 +905,12 @@ static void changed(){
     payload=[text copy];
     post(t,payload,0);
 }
-static void finish(){
+static void finish(double release){
     if(!live()||bench)return;
-    if(takeClock.token)takeClock.stop=CACurrentMediaTime();
+    if(takeClock.token){
+        takeClock.stop=CACurrentMediaTime();
+        if(release>=takeClock.key)takeClock.release=Timings::event(release,takeClock.stop);
+    }
     if(writer.hasMarkedText)[writer unmarkText];
     stopping=true;
     auto t=engine.session.gate.token;
@@ -932,10 +946,13 @@ static void finish(){
 static void resetEditorOnSpeech(){
     manual=false;mode=Rec;
 }
-static void receivePCM(Token t,std::span<const float> pcm){
+static void receivePCM(Token t,std::span<const float> pcm,const Ingress<>* input){
     if(engine.session.gate.token!=t||engine.session.gate.phase!=Live)return;
     lastAudio=CACurrentMediaTime();
-    if(takeClock.token==t&&!takeClock.mic)takeClock.mic=lastAudio;
+    if(takeClock.token==t&&!takeClock.mic){
+        auto host=input?input->firstHost.load(std::memory_order_relaxed):0;
+        takeClock.input(input?input->requested:0,host?[AVAudioTime secondsForHostTime:host]:0,lastAudio);
+    }
     if(t&&practice==t)for(float q:pcm)takeClock.energy+=double(q)*q;
     if(engine.feed(pcm) && live()){resetEditorOnSpeech();paint();}
     if(display)signal(engine.tape,lastAudio);
@@ -946,7 +963,7 @@ static void receivePCM(Token t,std::span<const float> pcm){
         [face setNeedsDisplayInRect:NSMakeRect(206,6,114,34)];
     }
 }
-static void start(bool held=false,bool late=false){
+static void start(bool held=false,bool late=false,double key=0){
     if(requesting||opening||stopping||finishing||studyBlocked())return;
     auto pressed=CACurrentMediaTime();
     auto authorization=testing?AVAuthorizationStatusAuthorized:[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
@@ -966,7 +983,7 @@ static void start(bool held=false,bool late=false){
     auto t=engine.session.gate.token;
     practice=study?t:0;
     if(practice)beganReading(t);
-    takeClock={t,pressed};++frameEpoch;stampFrame=true;
+    takeClock={t,pressed};takeClock.key=Timings::event(key,pressed);++frameEpoch;stampFrame=true;
     bool prepared=priming&&mic;
     priming=false;
     if(!prepared){
@@ -1024,20 +1041,30 @@ static void showDemo(){
 static NSMenu *timingMenu(const Timings& sample){
     auto m=[NSMenu new];m.autoenablesItems=NO;
     auto line=[&](NSString *label,double end,double start){
-        if(end<=0||end<start)return;
+        if(!(start>0&&end>=start&&std::isfinite(end)))return;
         auto title=[NSString stringWithFormat:@"%@   %.1f ms",label,(end-start)*1000];
         auto i=[m addItemWithTitle:title action:nil keyEquivalent:@""];
         i.enabled=NO;
     };
-    line(@"Open deck",sample.order,sample.start);
-    line(@"First Metal frame",sample.display,sample.start);
-    line(@"First mic buffer",sample.mic,sample.start);
-    line(@"First local words",sample.text,sample.start);
-    line(@"First OpenAI words",sample.network,sample.start);
+    line(@"Option down → start",sample.start,sample.key);
+    line(@"Start → show request",sample.order,sample.start);
+    line(@"Start → first Metal frame",sample.display,sample.start);
+    line(@"Option down → mic request",sample.requested,sample.key);
+    if(sample.key){
+        line(@"Option down → audio timestamp",sample.render,sample.key);
+        line(@"Option down → audio read",sample.mic,sample.key);
+    }else{
+        line(@"Mic request → audio timestamp",sample.render,sample.requested);
+        line(@"Start → audio read",sample.mic,sample.start);
+    }
+    line(@"Audio timestamp → read",sample.mic,sample.render);
+    line(@"Audio read → local words",sample.text,sample.mic);
+    line(@"Audio read → OpenAI words",sample.network,sample.mic);
     [m addItem:NSMenuItem.separatorItem];
-    line(@"Finish → hidden",sample.hidden,sample.stop);
+    line(@"Option up → finish",sample.stop,sample.release);
+    line(@"Finish → hide request",sample.hidden,sample.stop);
     line(@"Finish → text ready",sample.final,sample.stop);
-    line(@"Finish → sent to input",sample.handed,sample.stop);
+    line(@"Finish → handoff",sample.handed,sample.stop);
     if(sample.text&&sample.final){
         auto i=[m addItemWithTitle:sample.parakeet?@"Parakeet on this Mac":@"Apple Speech" action:nil keyEquivalent:@""];
         i.enabled=NO;
@@ -1430,10 +1457,41 @@ static int wireCheck(){
     engine.typed("Early insert");
     float silence[441]={};
     AudioBufferList list={1,{{1,sizeof(silence),silence}}};
-    if(sink(nullptr,441,&list)||!stopAudio(true))return 80;
+    AudioTimeStamp at={};
+    at.mHostTime=101;
+    if(sink(&at,441,&list)||!stopAudio(true)||p->firstHost.load())return 80;
     if(engine.tape.frames!=441||engine.tape.hz!=44100||engine.tape.width!=441||!engine.tape.typing||s.output(false)!="Early insert")return 81;
     if(sink(nullptr,441,&list)||!p->drain([](auto){abort();}))return 82;
     discardTake();
+    if(Timings::event(NAN,8)||Timings::event(0,8)||Timings::event(1,8)||Timings::event(9,8)||
+        Timings::event(7.8,8)!=7.8)return 229;
+    for(double invalid:{0.,1.,5.99,7.,double(NAN),double(INFINITY)}){
+        Timings r{7,6.3};r.key=6.;r.input(6.065,invalid,6.31);
+        if(r.render||r.mic!=6.31||r.requested!=6.065)return 230;
+        r.input(6.065,6.15,6.34);
+        if(r.render||r.mic!=6.31)return 231;
+        auto menu=timingMenu(r);
+        for(NSMenuItem *item in menu.itemArray)if([item.title containsString:@"timestamp"])return 232;
+    }
+    if(!engine.start(48000))return 233;
+    auto command=CACurrentMediaTime();
+    mic=std::make_shared<Ingress<>>();mic->hz.store(48000);
+    takeClock={s.gate.token,command};takeClock.key=command-.3;
+    mic->requested=takeClock.key+.065;
+    auto other=receiver(mic);
+    auto stamp=[AVAudioTime hostTimeForSeconds:takeClock.key+.126];
+    at.mFlags=kAudioTimeStampHostTimeValid;at.mHostTime=stamp;
+    if(other(&at,0,nullptr)||other(&at,441,&list))return 234;
+    at.mHostTime+=10000;
+    if(other(&at,441,&list)||!stopAudio(true))return 235;
+    if(std::abs(takeClock.render-takeClock.key-.126)>.000001||takeClock.mic<command||takeClock.render>=command||
+        takeClock.requested!=takeClock.key+.065||engine.tape.frames!=882)return 236;
+    NSArray *names=[timingMenu(takeClock).itemArray valueForKey:@"title"];
+    if(![names containsObject:@"Option down → audio timestamp   126.0 ms"]||
+       ![names containsObject:@"Option down → start   300.0 ms"])return 237;
+    discardTake();
+    if(takeClock.token||takeClock.render||takeClock.requested||takeClock.key||takeClock.release)return 238;
+    puts("First input timestamp, primed audio, invalid times, missing host flag and stale event checks passed");
     puts("Offline event ordering, invalid IDs, duplicate completion, fallback and pre-audio typing passed");
     return 0;
 }
@@ -1478,6 +1536,21 @@ static int gestureCheck(){
         press={Trigger::Pressed,current-1};optionAction(true,true,500);
         if(!live()||engine.session.gate.token!=current||mic)return 120;
         discardTake();
+    }
+    for(bool hold:{false,true}){
+        auto base=CACurrentMediaTime()-.4;
+        optionFlags(kVK_Option,NSEventModifierFlagOption,base);
+        auto p=prime();
+        if(hold)optionAction(true,false,300);else optionFlags(kVK_Option,0,base+.08);
+        if(!live()||takeClock.key!=base||takeClock.release||takeClock.render)return 239;
+        auto t=takeClock.token;
+        engine.typed("Timing");
+        if(!hold)optionFlags(kVK_Option,NSEventModifierFlagOption,base+.32);
+        double end=CACurrentMediaTime();
+        optionFlags(kVK_Option,0,end);
+        pump(.04);
+        auto &m=takeClock.token==t?takeClock:lastClock;
+        if(live()||m.token!=t||m.key!=base||m.release!=end||m.render||m.mic<m.start||m.stop<end||!p->ended())return 240;
     }
     puts("Left and right Option tap, hold, release, interrupted primer, late keyup and stale release passed");
     return 0;

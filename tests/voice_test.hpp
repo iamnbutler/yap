@@ -36,6 +36,8 @@ static int voiceCheckTests(NSString* audio=nil){
         auto safe=[&](){return !practice&&!form->pendingTake&&!live()&&!finishing&&!panel.visible&&
             !target&&!external&&!payload&&cursor.token==reserved&&[last isEqual:@"prior dictation"];};
         [form chooseIndex:0];start(true);
+        takeClock.key=takeClock.start-.300;
+        takeClock.input(takeClock.key+.065,takeClock.key+.117,takeClock.start+.008);
         [form chooseIndex:2];
         if(form->study.page!=0||!mockWords("synthetic unrelated phrase in a room"))return 175;
         finish();
@@ -57,6 +59,11 @@ static int voiceCheckTests(NSString* audio=nil){
             readings::decode(@"[1,0,[999]]",copy)||readings::decode(@"@",copy))return 180;
         NSMutableArray *v1=[NSJSONSerialization JSONObjectWithData:[data dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingMutableContainers error:nil];
         auto reencode=[&](){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:v1 options:0 error:nil] encoding:NSUTF8StringEncoding];};
+        if(copy.rows[0].sample.onset!=118||copy.rows[0].sample.drain!=309)return 225;
+        v1[0]=@2;
+        for(NSMutableArray *r in v1[2])[r removeObjectsInRange:NSMakeRange(20,2)];
+        if(!readings::decode(reencode(),copy)||!copy.rows[0].sample.build||copy.rows[0].sample.onset||
+            copy.rows[0].sample.drain||[readings::paired(copy) containsString:@"Option →"])return 226;
         v1[0]=@1;
         for(NSMutableArray *r in v1[2])[r removeObjectsInRange:NSMakeRange(11,9)];
         if(!readings::decode(reencode(),copy)||copy.total().reads!=1||copy.rows[0].sample.build)return 201;
@@ -65,6 +72,10 @@ static int voiceCheckTests(NSString* audio=nil){
         v1[0]=@2;
         if(readings::decode(reencode(),copy))return 202;
         auto missing=form->study;
+        missing.rows[0].sample.onset=310;
+        if(readings::decode(readings::encode(missing),copy))return 227;
+        missing.rows[0].sample.onset=0;
+        if(!readings::decode(readings::encode(missing),copy)||![readings::paired(copy) containsString:@"audio — (0)"])return 228;
         missing.rows[0].sample={20,1,0,400,32,121,22,1,38};
         if(readings::decode(readings::encode(missing),copy))return 203;
         missing.rows[0].sample={20,2,0,1100,32,221,20,1,0};
@@ -168,13 +179,14 @@ static int voiceCheckTests(NSString* audio=nil){
         for(unsigned j=0;j<50;j++){
             auto phrase=voice::list[j];
             form->study.rows[j]={voice::State::Read,voice::score(phrase,phrase.text,phrase.text,phrase.text),
-                {20,2,0,3000,58,468,32,1u+(j%6==2),79}};
+                {23,2,0,3000,58,468,32,1u+(j%6==2),79,122,184}};
         }
         [form results:nil];
         if(form->study.total().reads!=50||!capture(@"voice-totals")||
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 195;
         [form compareResults:nil];
         if(!capture(@"voice-comparison")||![form.metrics.stringValue containsString:@"All pairs"]||
+           ![form.metrics.stringValue containsString:@"audio 121 ms (50)"]||![form.metrics.stringValue containsString:@"read 183 ms (50)"]||
            ![form.metrics.stringValue containsString:@"Apple 78 ms"]||![form.metrics.stringValue containsString:@"Yap ready 31 ms"]||
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 211;
         if([form.privacy.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.privacy.bounds),2048)].height>NSHeight(form.privacy.bounds)+1)return 215;

@@ -485,6 +485,22 @@ static void ingress(){
     Ingress<1024> q;
     std::array<float,1025> data;
     unsigned pos=0;
+    for(auto first:{0ULL,1ULL,0x100000040ULL,~0ULL}){
+        Ingress<16> a;
+        float vals[16]{};
+        assert(!a.push(vals,0,42));
+        assert(a.push(vals,1,first));
+        unsigned n=0;
+        auto seen=[&](auto part){
+            assert(a.firstHost.load(std::memory_order_relaxed)==first);
+            n+=part.size();
+        };
+        assert(a.drain(seen)&&n==1);
+        assert(a.push(vals,16,42)&&a.drain(seen)&&n==17);
+        assert(a.push(vals,4,101)&&a.push(vals,4,202));
+        a.seal();
+        assert(!a.push(vals,4,303)&&a.drain(seen)&&n==25);
+    }
     for(unsigned k=0;k<4000;k++){
         unsigned n=rng()%1024+1;
         for(unsigned j=0;j<n;j++)data[j]=float(pos+j);
@@ -496,7 +512,7 @@ static void ingress(){
     q.seal();
     assert(q.ended()&&!q.push(data.data(),1));
     Ingress<16> bad;
-    assert(!bad.push(nullptr,8)&&bad.ended());
+    assert(!bad.push(nullptr,8,91)&&bad.ended()&&!bad.firstHost.load());
     assert(!fits(0,0,0,8)&&!fits(1,0,1,8)&&!fits(0,5,4,8));
     assert(!fits(spill-3,spill-2,2,8)&&fits(spill-3,spill-2,1,8));
     Ingress<8192> stream;
@@ -508,14 +524,14 @@ static void ingress(){
             auto n=std::min<unsigned>(gen()%900+1,total-k);
             while(k+n>stream.tail.load(std::memory_order_acquire)+8192)std::this_thread::yield();
             for(unsigned j=0;j<n;++j)block[j]=float(k+j);
-            assert(stream.push(block.data(),n));k+=n;
+            assert(stream.push(block.data(),n,0x100002003ULL+k));k+=n;
         }
         stream.seal();
         assert(!stream.push(block.data(),1));
     });
     pos=0;
     while(pos<total){
-        assert(stream.drain([&](auto part){for(auto v:part)assert(v==float(pos++));}));
+        assert(stream.drain([&](auto part){assert(stream.firstHost.load(std::memory_order_relaxed)==0x100002003ULL);for(auto v:part)assert(v==float(pos++));}));
         std::this_thread::yield();
     }
     producer.join();

@@ -7,7 +7,7 @@ static dispatch_queue_t captureQueue(){
     return q;
 }
 static void fail(NSString *);
-static void receivePCM(Token,std::span<const float>);
+static void receivePCM(Token,std::span<const float>,const Ingress<>* =nullptr);
 static bool drainAudio(const std::shared_ptr<Ingress<>>& p){
     auto t=engine.session.gate.token;
     return p->drain([&](std::span<const float> x){
@@ -15,7 +15,7 @@ static bool drainAudio(const std::shared_ptr<Ingress<>>& p){
             auto hz=p->hz.load(std::memory_order_acquire);
             if(hz!=engine.tape.hz)engine.tape.setRate(hz);
         }
-        receivePCM(t,x);
+        receivePCM(t,x,p.get());
     });
 }
 static bool stopAudio(bool flush=false){
@@ -32,13 +32,13 @@ static bool stopAudio(bool flush=false){
 }
 static auto receiver(const std::shared_ptr<Ingress<>>& inlet){
     auto p=inlet;
-    return ^OSStatus(const AudioTimeStamp *,AVAudioFrameCount n,const AudioBufferList *pcm) noexcept __attribute__((nonblocking)) {
+    return ^OSStatus(const AudioTimeStamp *at,AVAudioFrameCount n,const AudioBufferList *pcm) noexcept __attribute__((nonblocking)) {
         const float *samples=nullptr;
         if(pcm&&pcm->mNumberBuffers){
             const auto &b=pcm->mBuffers[0];
             if(b.mNumberChannels==1&&b.mDataByteSize/sizeof(float)>=n)samples=static_cast<const float*>(b.mData);
         }
-        p->push(samples,n);
+        p->push(samples,n,at&&(at->mFlags&kAudioTimeStampHostTimeValid)?at->mHostTime:0);
         return noErr;
     };
 }
@@ -48,7 +48,9 @@ static AVAudioSinkNode *makeSink(const std::shared_ptr<Ingress<>>& p){
     return [[AVAudioSinkNode alloc]initWithReceiverBlock:block];
 }
 static void openAudio(Token token){
+    double requested=CACurrentMediaTime();
     auto p=std::make_shared<Ingress<>>();
+    p->requested=requested;
     mic=p;
     lastAudio=CACurrentMediaTime();
     dispatch_async(captureQueue(),^{
@@ -73,9 +75,9 @@ static void openAudio(Token token){
                         [e attachNode:sink];
                         [e connect:input to:sink format:fmt];
                     }else{
-                        [input installTapOnBus:0 bufferSize:512 format:fmt block:^(AVAudioPCMBuffer *buffer,AVAudioTime *){
+                        [input installTapOnBus:0 bufferSize:512 format:fmt block:^(AVAudioPCMBuffer *buffer,AVAudioTime *at){
                             auto data=buffer.floatChannelData;
-                            p->push(data?data[0]:nullptr,buffer.frameLength);
+                            p->push(data?data[0]:nullptr,buffer.frameLength,at.hostTimeValid?at.hostTime:0);
                         }];
                     }
                     if(p->ended())return;

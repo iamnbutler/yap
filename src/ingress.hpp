@@ -13,10 +13,12 @@ template<unsigned capacity=262144> struct Ingress {
     alignas(128) std::atomic<Counter> head=0;
     alignas(128) std::atomic<Counter> tail=0;
     std::atomic<double> hz=0;
+    std::atomic<Counter> firstHost=0;
+    double requested=0;
     alignas(128) std::array<float,capacity> data{};
     bool ended()const noexcept{return head.load(std::memory_order_acquire)>=spill;}
     void seal() noexcept {head.fetch_or(stopped,std::memory_order_acq_rel);}
-    bool push(const float* input,unsigned n) noexcept {
+    bool push(const float* input,unsigned n,Counter host=0) noexcept {
         auto end=head.load(std::memory_order_relaxed);
         if(end>=spill||!n)return false;
         auto start=tail.load(std::memory_order_acquire);
@@ -24,6 +26,7 @@ template<unsigned capacity=262144> struct Ingress {
             head.compare_exchange_strong(end,end|spill,std::memory_order_release,std::memory_order_relaxed);
             return false;
         }
+        if(!end)firstHost.store(host,std::memory_order_relaxed);
         auto base=unsigned(end&(capacity-1));
         unsigned first=n<capacity-base?n:capacity-base;
         std::memcpy(data.data()+base,input,first*sizeof(float));
