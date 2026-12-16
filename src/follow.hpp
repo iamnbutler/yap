@@ -129,6 +129,14 @@ static void relay(Token token,unsigned i,double hz,const float *x,int n){
     }
     drain();
 }
+static bool identifier(NSString *key){
+    return [key isKindOfClass:NSString.class]&&key.length&&key.length<=256&&
+        [key canBeConvertedToEncoding:NSUTF8StringEncoding]&&
+        [key rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
+}
+static bool transcript(NSString *s){
+    return [s isKindOfClass:NSString.class]&&s.length<=65536&&[s canBeConvertedToEncoding:NSUTF8StringEncoding];
+}
 static void event(NSDictionary *v){
     NSString *type=v[@"type"];
     if(![type isKindOfClass:NSString.class]){halt(true);return;}
@@ -150,7 +158,7 @@ static void event(NSDictionary *v){
     bool done=[type isEqual:@"conversation.item.input_audio_transcription.completed"];
     if(!committed&&!delta&&!done)return;
     NSString *key=v[@"item_id"];
-    if(![key isKindOfClass:NSString.class]||!key.length||key.length>256){halt(true);return;}
+    if(!identifier(key)){halt(true);return;}
     if(link.retired.contains(utf(key)))return;
     if(link.slots.empty()){halt(true);return;}
     auto slot=std::find_if(link.slots.begin(),link.slots.end(),[&](auto &s){return [s.identifier isEqual:key];});
@@ -160,6 +168,7 @@ static void event(NSDictionary *v){
         slot->identifier=key;
     }
     auto retire=[&](){
+        if(practice)finishedCloud(link.epoch,slot->slot,slot->text);
         link.retired.insert(utf(slot->identifier));
         link.slots.erase(slot);
     };
@@ -171,7 +180,7 @@ static void event(NSDictionary *v){
     }
     if(slot->complete)return;
     NSString *words=v[delta?@"delta":@"transcript"];
-    if(![words isKindOfClass:NSString.class]||words.length>65536||slot->text.size()>262144){halt(true);return;}
+    if(!transcript(words)||slot->text.size()>262144){halt(true);return;}
     if(done)slot->text=utf(words);else slot->text+=utf(words);
     bool changed=engine.session.assist(link.epoch,slot->slot,++slot->version,slot->text,done);
     if(done){
@@ -187,7 +196,7 @@ static void event(NSDictionary *v){
 static void receive(){
     auto ws=link.socket;
     [ws receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg,NSError *err){
-        if(!attached(ws))return;
+        if(!attached(ws)){remainingCloud(ws,msg,err);return;}
         if(err||!msg){halt(true);return;}
         auto d=msg.type==NSURLSessionWebSocketMessageTypeString?[msg.string dataUsingEncoding:NSUTF8StringEncoding]:msg.data;
         id v=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;

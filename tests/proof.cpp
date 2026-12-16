@@ -208,6 +208,28 @@ int main() {
     claim(!compare||(!segment&&showing&&validPair&&!recorded));
     claim(!compare||!compareReading(assigned,currentID,line,segment,showing,validPair,true));
     claim(!assigned||assigned!=currentID||line>=50||segment||!showing||!validPair||recorded||compare);
+    {
+        bool signedIn=nondet_bool(),sealed=nondet_bool(),known=nondet_bool(),acked=nondet_bool(),whole=nondet_bool();
+        unsigned elapsed=nondet_uint();
+        Receipt x=remoteReading(g,assigned,line,showing,signedIn,validPair,recorded,sealed,known,acked,whole,elapsed);
+        bool accepted=x!=Receipt::Drop;
+        claim(!accepted||(g.phase==Issued&&g.token==assigned&&assigned!=0&&line<50));
+        claim(!accepted||(showing&&signedIn&&validPair&&!recorded&&sealed&&elapsed<2000000));
+        claim(!accepted||known||(!acked&&!whole));
+        claim(x!=Receipt::Score||(known&&acked&&whole));
+        claim(x!=Receipt::Listen||!acked||!whole);
+        claim(remoteReading(g,assigned,line,showing,signedIn,validPair,true,sealed,known,acked,whole,elapsed)==Receipt::Drop);
+        bool valid=g.phase==Issued&&assigned&&g.token==assigned&&line<50&&showing&&signedIn&&validPair&&!recorded
+            &&sealed&&elapsed<2000000&&(known||(!acked&&!whole));
+        claim(!valid||accepted);
+        claim(!valid||!whole||!acked||x==Receipt::Score);
+        claim(!valid||(whole&&acked)||x==Receipt::Listen);
+        bool partial=nondet_bool(),writing=nondet_bool(),waiting=nondet_bool();
+        bool tail=sealedReading(line,segment,partial,writing,acked,waiting);
+        claim(!tail||(line==1&&segment==0&&!partial&&!writing));
+        claim(!tail||((acked||waiting)&&!(acked&&waiting)));
+        claim(line!=1||segment||partial||writing||acked==waiting||tail);
+    }
     unsigned hits=nondet_uint(),run=nondet_uint();
     bool amb=nondet_bool(),tech=nondet_bool(),special=nondet_bool(),same=nondet_bool(),near=nondet_bool(),risk=nondet_bool();
     bool patch=patchAllowed(hits,run,same,near,amb,tech,special,risk);

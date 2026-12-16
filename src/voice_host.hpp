@@ -8,9 +8,9 @@ static NSString *encode(const voice::Study &s){
         auto v=r.score;auto measure=r.sample;
         [a addObject:@[@(unsigned(r.state)),@(v.reads),@(v.words),@(v.base),@(v.local),@(v.delivered),
             @(v.first),@(v.tail),@(v.exact),@(v.terms),@(v.named),
-            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed),@(measure.onset),@(measure.drain),@(measure.entry)]];
+            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed),@(measure.onset),@(measure.drain),@(measure.entry),@(measure.remote),@(measure.lag)]];
     }
-    auto b=[NSJSONSerialization dataWithJSONObject:@[@4,@(s.page),a] options:0 error:nil];
+    auto b=[NSJSONSerialization dataWithJSONObject:@[@5,@(s.page),a] options:0 error:nil];
     return [[NSString alloc]initWithData:b encoding:NSUTF8StringEncoding];
 }
 static bool decode(NSString *text,voice::Study &s){
@@ -21,7 +21,7 @@ static bool decode(NSString *text,voice::Study &s){
     NSArray *top=parsed;
     auto number=[](id x){return [x isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)x)!=CFBooleanGetTypeID();};
     if(!number(top[0])||!number(top[1]))return false;
-    unsigned width=[top[0] isEqual:@4]?23:[top[0] isEqual:@3]?22:[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
+    unsigned width=[top[0] isEqual:@5]?25:[top[0] isEqual:@4]?23:[top[0] isEqual:@3]?22:[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
     if(!width||![top[2] isKindOfClass:NSArray.class]||[top[2] count]!=50)return false;
     voice::Study next;
     next.page=[top[1] unsignedIntValue];if(next.page>=50||[top[1] doubleValue]!=next.page)return false;
@@ -29,7 +29,7 @@ static bool decode(NSString *text,voice::Study &s){
     for(unsigned k=0;k<50;k++){
         NSArray *r=rows[k];
         if(![r isKindOfClass:NSArray.class]||r.count!=width)return false;
-        unsigned a[23]{};
+        unsigned a[25]{};
         for(unsigned j=0;j<width;j++){
             if(!number(r[j])||[r[j] integerValue]<0||[r[j] doubleValue]>1000000||[r[j] doubleValue]!=[r[j] unsignedIntValue])return false;
             a[j]=[r[j] unsignedIntValue];
@@ -39,7 +39,7 @@ static bool decode(NSString *text,voice::Study &s){
         if(a[1]&&(a[2]!=voice::tokens(voice::list[k].text).size()||a[9]!=!voice::list[k].term.empty()))return false;
         if(!a[1]&&std::any_of(a+2,a+11,[](auto v){return v!=0;}))return false;
         next.rows[k]={static_cast<voice::State>(a[0]),{a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]},
-            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19],a[20],a[21],a[22]}};
+            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19],a[20],a[21],a[22],a[23],a[24]}};
         if(!next.rows[k].sample.valid(a[1]))return false;
     }
     s=next;return true;
@@ -69,8 +69,8 @@ static NSString* report(const voice::Study& s){
 }
 static NSString *paired(const voice::Study& s){
     struct Row{unsigned n=0,words=0,apple=0,raw=0,final=0;};
-    Row table[6];
-    std::vector<unsigned> apple,native,level,first,finish,onset,drain;
+    Row table[6],cloud;
+    std::vector<unsigned> apple,native,level,first,finish,onset,drain,lag;
     unsigned observed=0,available=0,assisted=0,attempts=0,primary=0;
     for(unsigned i=0;i<50;++i){
         if(!s.measured(i))continue;
@@ -83,6 +83,11 @@ static NSString *paired(const voice::Study& s){
         if(m.finish)finish.push_back(m.finish-1);
         if(m.onset)onset.push_back(m.onset-1);
         if(m.drain)drain.push_back(m.drain-1);
+        if(m.remote&&m.lag){
+            ++cloud.n;cloud.words+=r.score.words;
+            cloud.raw+=m.remote-1;cloud.final+=r.score.delivered;
+            lag.push_back(m.lag-1);
+        }
         if(m.cloud)++attempts;
         if(m.cloud>=2)++available;
         if(m.cloud==3)++assisted;
@@ -114,6 +119,7 @@ static NSString *paired(const voice::Study& s){
     [out appendFormat:@"Level %@    Read → words %@    Finish %@\n",median(level,true),median(first),median(finish)];
     if(drain.size())[out appendFormat:@"Option → audio %@ (%zu)    Option → read %@ (%zu)\n",median(onset),onset.size(),median(drain),drain.size()];
     [out appendFormat:@"Cloud on %u    Draft received %u    Changed %u",attempts,available,assisted];
+    if(cloud.n)[out appendFormat:@"\n\nOpenAI final replies %u    After stop %@\nErrors on %u words    OpenAI %u    Yap %u",cloud.n,median(lag),cloud.words,cloud.raw,cloud.final];
     return out;
 }
 static NSString *both(const voice::Study& s){
@@ -159,7 +165,6 @@ static int inspect(){
 -(void)begin:(Token)take;
 -(void)interrupted:(NSString*)reason;
 -(void)chooseIndex:(unsigned)index;
--(void)persist;
 @end
 static VoiceWindow *checkWindow;
 static bool studyActive(){return checkWindow&&checkWindow.window.visible;}
@@ -169,6 +174,7 @@ struct Reference {
     Token take=0;
     unsigned line=0,errors=0,elapsed=0;
     bool posted=false,online=false;
+    unsigned cloudErrors=0,cloudLag=0;
     double stop=0;
     void *stream=nullptr;
 };
@@ -183,6 +189,93 @@ static void release(){
 static unsigned milliseconds(double duration){
     if(!std::isfinite(duration)||duration<0)return 0;
     return 1+unsigned(lround(std::min(999.,duration)*1000.));
+}
+struct PendingScore {
+    Token take=0;
+    unsigned line=0,errors=0;
+    double stop=0;
+    bool committed=false;
+    NSString *item=nil;
+    NSURLSession *session=nil;
+    NSURLSessionWebSocketTask *socket=nil;
+};
+static PendingScore scoring;
+static void closeScore(){
+    auto p=std::exchange(scoring,PendingScore{});
+    [p.socket cancel];
+    [p.session invalidateAndCancel];
+}
+static unsigned cost(unsigned line,const string& result){
+    auto want=voice::tokens(voice::list[line].text);
+    return 1+voice::errors(want,voice::tokens(spoken(result)));
+}
+static unsigned age(double stop){
+    double elapsed=CACurrentMediaTime()-stop;
+    return stop>0&&elapsed>=0&&elapsed<2?unsigned(elapsed*1e6):scoreLimit;
+}
+static Receipt applyScore(const PendingScore& p,voice::Readout& row,bool sealed,unsigned elapsed){
+    auto &m=row.sample;
+    auto result=remoteReading(engine.session.gate,p.take,p.line,studyActive(),follow::active(),
+        row.state==voice::State::Read&&row.score.reads&&m.build&&m.cloud,m.remote,sealed,
+        p.item.length>0,p.committed,p.errors,elapsed);
+    if(result==Receipt::Score){
+        m.remote=p.errors;m.lag=1+(elapsed+500)/1000;
+    }
+    return result;
+}
+static void scoreCloud(voice::Readout &row,const Session& s){
+    auto &r=reference;
+    auto &c=follow::link;
+    if(!r.online||!r.take||r.take!=practice||r.take!=s.gate.token||r.take!=c.epoch||r.line>=50||
+       !c.socket||!c.session||!c.ready||!s.edits.empty()||s.runs.size()!=1||s.runs.front().typed)return;
+    PendingScore p{r.take,r.line,0,takeClock.stop};
+    if(r.cloudErrors&&c.complete==1&&c.retired.size()==1&&c.slots.empty()&&c.pending.empty()&&
+       !c.bytes&&c.current==-1&&!c.waiting&&c.committing==-1){
+        p.item=ns(*c.retired.begin());p.committed=true;p.errors=r.cloudErrors;
+        applyScore(p,row,true,r.cloudLag);
+        return;
+    }
+    if(!c.retired.empty()||c.slots.size()!=1)return;
+    auto &slot=c.slots.front();
+    if(slot.slot||c.complete!=unsigned(slot.complete)||c.committing!=(c.waiting?0:-1))return;
+    p.committed=slot.closed;p.item=slot.identifier;
+    if(slot.complete)p.errors=cost(p.line,slot.text);
+    bool sealed=sealedReading(unsigned(c.slots.size()),unsigned(c.pending.size()),c.bytes,c.current!=-1,slot.closed,c.waiting);
+    if(applyScore(p,row,sealed,age(p.stop))!=Receipt::Listen)return;
+    p.socket=c.socket;p.session=c.session;
+    c.socket=nil;c.session=nil;engine.relay=nullptr;
+    scoring=std::move(p);
+    Token take=r.take;
+    later(std::max(0.,takeClock.stop+2-CACurrentMediaTime()),^{if(scoring.take==take)closeScore();});
+}
+static bool response(NSDictionary *v){
+    auto &p=scoring;
+    if(!p.take||!checkWindow||p.line>=50||!studyActive()||p.take!=engine.session.gate.token||
+        !follow::active()||!checkWindow->study.measured(p.line)||age(p.stop)>=scoreLimit)return false;
+    NSString *type=v[@"type"];
+    if(![type isKindOfClass:NSString.class]||[type isEqual:@"error"]||[type hasSuffix:@"transcription.failed"])return false;
+    bool ack=[type isEqual:@"input_audio_buffer.committed"];
+    bool done=[type isEqual:@"conversation.item.input_audio_transcription.completed"];
+    bool delta=[type isEqual:@"conversation.item.input_audio_transcription.delta"];
+    if(!ack&&!done&&!delta)return true;
+    NSString *item=v[@"item_id"];
+    if(!follow::identifier(item)||(p.item&&![p.item isEqual:item]))return false;
+    p.item=item;
+    if(ack){
+        if(p.committed)return false;
+        p.committed=true;
+    }
+    if(done){
+        NSString *text=v[@"transcript"];
+        if(p.errors||!follow::transcript(text))return false;
+        p.errors=cost(p.line,utf(text));
+    }
+    auto result=applyScore(p,checkWindow->study.rows[p.line],true,age(p.stop));
+    if(result==Receipt::Score){
+        [checkWindow persist];
+        if(checkWindow->summary&&checkWindow->comparison)[checkWindow displayPrompt];
+    }
+    return result==Receipt::Listen;
 }
 static void sampled(voice::Readout& row,const Session& s,const string& result){
     auto &r=reference;
@@ -208,6 +301,7 @@ static void sampled(voice::Readout& row,const Session& s,const string& result){
     }
     m.finish=milliseconds(takeClock.final-takeClock.stop);
     if(!m.finish){m={};release();return;}
+    scoreCloud(row,s);
     if(m.source==2&&r.errors){
         m.apple=r.errors;m.elapsed=r.elapsed;
     }
@@ -216,6 +310,29 @@ static void sampled(voice::Readout& row,const Session& s,const string& result){
     auto token=r.take;
     later(2,^{if(reference.take==token)release();});
 }
+}
+static void finishedCloud(Token t,unsigned slot,const string& text){
+    auto &r=readings::reference;
+    auto &s=engine.session;
+    bool clean=practice==t&&takeClock.token==t&&r.online&&follow::active()&&s.gate.token==t&&
+        s.runs.size()==1&&!s.runs[0].typed&&s.edits.empty()&&takeClock.stop>0;
+    if(!compareReading(r.take,t,r.line,slot,studyActive(),clean,r.cloudErrors))return;
+    auto elapsed=readings::age(takeClock.stop);
+    if(elapsed>=scoreLimit)return;
+    r.cloudErrors=readings::cost(r.line,text);
+    r.cloudLag=elapsed;
+}
+static void remainingCloud(NSURLSessionWebSocketTask *ws,NSURLSessionWebSocketMessage *msg,NSError *error){
+    if(!ws||ws!=readings::scoring.socket)return;
+    if(!error&&msg){
+        auto data=msg.type==NSURLSessionWebSocketMessageTypeString?[msg.string dataUsingEncoding:NSUTF8StringEncoding]:msg.data;
+        id event=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        if([event isKindOfClass:NSDictionary.class]&&readings::response(event)){
+            [ws receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *next,NSError *e){remainingCloud(ws,next,e);}];
+            return;
+        }
+    }
+    if(ws==readings::scoring.socket)readings::closeScore();
 }
 static void **sampleReading(Token t,int i,const string& words,int status){
     auto &r=readings::reference;
@@ -231,7 +348,7 @@ static void **sampleReading(Token t,int i,const string& words,int status){
         double dt=CACurrentMediaTime()-(first?takeClock.stop:r.stop);
         unsigned elapsed=readings::milliseconds(dt);
         if(elapsed&&(!late||dt<=2)){
-            r.errors=1+voice::errors(voice::tokens(voice::list[r.line].text),voice::tokens(spoken(words)));
+            r.errors=readings::cost(r.line,words);
             r.elapsed=elapsed;
             if(late){
                 row.sample.apple=r.errors;row.sample.elapsed=elapsed;
@@ -308,7 +425,7 @@ static void **sampleReading(Token t,int i,const string& words,int status){
     if(summary){
         self.metrics.stringValue=comparison?readings::paired(study):readings::report(study);
         self.compare.title=comparison?@"Word Errors":@"Compare";
-        self.privacy.stringValue=comparison?@"Word errors on the same audio from Apple’s fast recognizer and Parakeet. Final includes corrections. Times and level are medians.":@"WER is the final word error rate. Edited, skipped and rephrased lines are excluded. Noise can count as strong sound.";
+        self.privacy.stringValue=comparison?@"Final includes live corrections. OpenAI scores use completed replies on the same takes. Late replies only affect scores. Times and level are medians.":@"WER is the final word error rate. Edited, skipped and rephrased lines are excluded. Noise can count as strong sound.";
     }else{
         self.group.enabled=self.previous.enabled=self.next.enabled=!busy;
         self.previous.enabled=!busy&&i>0;
@@ -328,7 +445,7 @@ static void **sampleReading(Token t,int i,const string& words,int status){
         else if(r.state==voice::State::Rephrased)self.score.stringValue=@"Excluded from scores. You can try this line again.";
         else if(study.measured(i))self.score.stringValue=[NSString stringWithFormat:@"%u %@ in %u words   ·   Set WER %.1f%%",r.score.delivered,r.score.delivered==1?@"error":@"errors",r.score.words,100.*totals.delivered/totals.words];
         else self.score.stringValue=@"Tap Option to start and finish, or hold to talk.";
-        auto path=follow::requested&&follow::credential.length?@"Speech goes to OpenAI.":@"Speech stays on this Mac.";
+        auto path=follow::requested&&follow::credential.length?@"OpenAI receives speech.":@"Speech stays on this Mac.";
         self.privacy.stringValue=[NSString stringWithFormat:@"Option records here while this window is open. %@\nSaves scores, level and timing on this Mac. Close to resume dictation.",path];
     }
     if(self.failedSave)self.privacy.stringValue=[NSString stringWithFormat:@"Cannot save progress. Copy your scores before quitting.\n%@",follow::requested&&follow::credential.length?@"Speech goes to OpenAI. Close to return to dictation.":@"Speech stays on this Mac. Close to return to dictation."];
@@ -364,13 +481,13 @@ static void **sampleReading(Token t,int i,const string& words,int status){
     [alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Reset"];
     [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
         if(response!=NSAlertSecondButtonReturn||pendingTake)return;
-        readings::release();study={};summary=false;[self chooseIndex:0];
+        readings::closeScore();readings::release();study={};summary=false;[self chooseIndex:0];
     }];
 }
 -(void)begin:(Token)t{
-    readings::release();
+    readings::closeScore();readings::release();
     pendingTake=t;line=study.page;summary=false;
-    auto &r=readings::reference;r.take=t;r.line=line;r.online=follow::active();
+    auto &r=readings::reference;r.take=t;r.line=line;r.online=follow::requested&&follow::credential.length;
     self.heard.stringValue=@"Listening…";[self displayPrompt];
 }
 -(void)received:(NSString*)text{
@@ -386,7 +503,7 @@ static void **sampleReading(Token t,int i,const string& words,int status){
     readings::release();pendingTake=0;self.heard.stringValue=reason;[self displayPrompt];
 }
 -(void)windowWillClose:(NSNotification*)n{
-    readings::release();interruptOption();
+    readings::closeScore();readings::release();interruptOption();
     if(pendingTake)discardTake();
     self.heard.stringValue=@"";
 }

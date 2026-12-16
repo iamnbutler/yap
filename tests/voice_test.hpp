@@ -1,4 +1,13 @@
 #pragma once
+@interface ScoreSocket : NSObject
+@property unsigned sent,reads,closed,invalidated;
+@end
+@implementation ScoreSocket
+-(void)cancel{++_closed;}
+-(void)invalidateAndCancel{++_invalidated;}
+-(void)sendMessage:(id)m completionHandler:(void (^)(NSError *))block{++_sent;}
+-(void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage *,NSError *))block{++_reads;}
+@end
 static int voiceCheckTests(NSString* audio=nil){
     auto fm=NSFileManager.defaultManager;
     auto scratch=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
@@ -61,6 +70,9 @@ static int voiceCheckTests(NSString* audio=nil){
         auto reencode=[&](){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:v1 options:0 error:nil] encoding:NSUTF8StringEncoding];};
         if(copy.rows[0].sample.onset!=118||copy.rows[0].sample.drain!=309)return 225;
         if(copy.rows[0].sample.entry!=voice::Unknown||![readings::report(copy) containsString:@"Unclear 1/1"])return 239;
+        v1[0]=@4;
+        for(NSMutableArray *r in v1[2])[r removeObjectsInRange:NSMakeRange(23,2)];
+        if(!readings::decode(reencode(),copy)||copy.rows[0].sample.entry!=voice::Unknown||copy.rows[0].sample.remote||copy.rows[0].sample.lag)return 247;
         v1[0]=@3;
         for(NSMutableArray *r in v1[2])[r removeLastObject];
         if(!readings::decode(reencode(),copy)||copy.rows[0].sample.entry||copy.rows[0].sample.drain!=309||
@@ -122,6 +134,86 @@ static int voiceCheckTests(NSString* audio=nil){
             [window close];pump(.02);
             if(!safe()||stopping||studyActive()||s.hear(t,0,"never deliver","",true))return 191;
             [window orderBack:nil];
+        }
+        {
+            auto credential=follow::credential;
+            auto requested=follow::requested,failed=follow::failed;
+            auto ack=@{@"type":@"input_audio_buffer.committed",@"item_id":@"item-9"};
+            auto reply=@{@"type":@"conversation.item.input_audio_transcription.completed",@"item_id":@"item-9",
+                @"transcript":ns(string(voice::list[3].text))};
+            auto change=[](NSDictionary *a,NSString *key,id value)->NSDictionary *{
+                NSMutableDictionary *b=[a mutableCopy];b[key]=value;return b;
+            };
+            enum Case { After,Reverse,Half,HalfReverse,Early,EarlyReverse,Empty,Wrong,Lost,Replay,
+                Corrupt,NoID,MixedID,Garbage,Expired,Preempt,Close,Rephrase,Pending,Two,Writing,Partial,
+                OptOut,Disabled,Error,Failed,NotReady,Over,Stopped,Other,Last };
+            for(int kind=0;kind<Last;kind++)@autoreleasepool{
+                follow::requested=kind!=OptOut;follow::failed=false;follow::credential=@"fixture";
+                [form chooseIndex:3];start(true);
+                if(!mockWords("A different word."))return 248;
+                if([form.privacy.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.privacy.bounds),2048)].height>NSHeight(form.privacy.bounds)+1)return 249;
+                auto fake=[ScoreSocket new];
+                auto &c=follow::link;
+                c.epoch=practice;c.socket=(id)fake;c.session=(id)fake;
+                c.ready=kind!=NotReady;c.waiting=true;c.committing=0;
+                c.slots.push_back({0,nil,{},0,false,false});
+                if(kind==Pending)c.pending.push_back({0,nil});
+                if(kind==Two)c.slots.push_back({1,nil,{},0,false,false});
+                if(kind==Writing)c.current=0;
+                if(kind==Partial)c.bytes=2;
+                if(kind==Stopped)c.waiting=false;
+                if(kind==Other)++c.epoch;
+                finish();
+                if(kind==Early||kind==Half)follow::event(ack);
+                if(kind==EarlyReverse||kind==HalfReverse)follow::event(reply);
+                if(kind==Early)follow::event(reply);
+                if(kind==EarlyReverse)follow::event(ack);
+                pump(.035);
+                auto &m=form->study.rows[3].sample;
+                auto held=form.heard.stringValue;
+                auto late=[&](NSDictionary* event,ScoreSocket *fixture){
+                    auto data=[NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
+                    remainingCloud((id)fixture,[[NSURLSessionWebSocketMessage alloc]initWithData:data],nil);
+                };
+                bool settled=kind==Early||kind==EarlyReverse;
+                bool skip=kind==Pending||kind==Two||kind==Writing||kind==Partial||kind==OptOut||kind==NotReady||kind==Stopped||kind==Other;
+                if(!safe()||c.socket||s.gate.phase!=Issued||bool(m.remote)!=settled||
+                    bool(readings::scoring.take)!=( !settled&&!skip)||![held containsString:@"different"])return 250;
+                auto before=readings::encode(form->study);
+                if(kind==Disabled)follow::requested=false;
+                if(kind==Expired)readings::scoring.stop-=3;
+                if(kind==Preempt){start(true);discardTake();}
+                if(kind==Close){[window close];[window orderBack:nil];}
+                if(kind==Rephrase){form.omit.state=NSControlStateValueOn;[form label:nil];}
+                if(kind==Corrupt)late(change(reply,@"transcript",NSNull.null),fake);
+                if(kind==NoID)late(change(ack,@"item_id",NSNull.null),fake);
+                if(kind==MixedID)late(change(ack,@"item_id",@"a\nb"),fake);
+                if(kind==Garbage)late(@{@"type":NSNull.null},fake);
+                if(kind==Over)late(change(reply,@"transcript",[@"" stringByPaddingToLength:65537 withString:@"x" startingAtIndex:0]),fake);
+                if(kind==Failed)late(@{@"type":@"conversation.item.input_audio_transcription.failed"},fake);
+                if(kind==Error)late(@{@"type":@"error"},fake);
+                if(kind==Lost)remainingCloud((id)fake,nil,[NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:nil]);
+                if(kind==After){
+                    late(change(reply,@"item_id",@"other"),[ScoreSocket new]);
+                    late(@{@"type":@"conversation.item.input_audio_transcription.delta",@"item_id":@"item-9",@"delta":@"a"},fake);
+                }
+                if(kind==Reverse)late(reply,fake);
+                if(kind!=Half)late(ack,fake);
+                if(kind==Replay)late(ack,fake);
+                if(kind==Wrong)late(change(reply,@"item_id",@"other"),fake);
+                if(kind==Empty)late(change(reply,@"transcript",@""),fake);
+                if(kind==Rephrase){form.omit.state=NSControlStateValueOff;[form label:nil];}
+                late(reply,fake);late(ack,fake);late(reply,fake);
+                if(!safe()||readings::scoring.take||fake.sent||fake.closed!=1||fake.invalidated!=1)return 251;
+                if(kind!=Close&&kind!=Preempt&&![held isEqual:form.heard.stringValue])return 252;
+                if(kind<=Empty){
+                    unsigned expected=kind==Empty?1+form->study.rows[3].score.words:1;
+                    if(m.remote!=expected||!m.lag||m.lag>2001||!readings::decode(terms::read(file),copy)||copy.rows[3].sample.remote!=expected)return 253;
+                }else if(m.remote||m.lag||![before isEqual:readings::encode(form->study)])return 254;
+                if(kind==After&&fake.reads!=2)return 255;
+            }
+            follow::requested=requested;follow::credential=credential;follow::failed=failed;
+            printf("%d live reply schedules, cancellation, late score-only isolation and zero sends passed\n",Last);
         }
         form->study={};
         [form chooseIndex:20];if(!capture(@"voice-check"))return 192;
@@ -192,7 +284,7 @@ static int voiceCheckTests(NSString* audio=nil){
         for(unsigned j=0;j<50;j++){
             auto phrase=voice::list[j];
             form->study.rows[j]={voice::State::Read,voice::score(phrase,phrase.text,phrase.text,phrase.text),
-                {24,2,0,3000,58,468,32,1u+(j%6==2),79,122,184,j<8?1u:j<48?2u:3u}};
+                {25,2,2,3000,58,468,32,1u+(j%6==2),79,122,184,j<8?1u:j<48?2u:3u,1u+(j%7==0),391}};
         }
         [form results:nil];
         if(form->study.total().reads!=50||!capture(@"voice-totals")||
@@ -212,6 +304,16 @@ static int voiceCheckTests(NSString* audio=nil){
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 211;
         if([form.privacy.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.privacy.bounds),2048)].height>NSHeight(form.privacy.bounds)+1)return 215;
         if(!readings::decode(readings::encode(form->study),copy)||![readings::both(copy)isEqual:readings::both(form->study)])return 212;
+        if(![form.metrics.stringValue containsString:@"OpenAI final replies 50    After stop 390 ms"]||
+           ![form.metrics.stringValue containsString:@"OpenAI 8    Yap 0"])return 235;
+        auto invalid=copy;
+        auto &m=invalid.rows[0].sample;
+        m.lag=2002;
+        if(readings::decode(readings::encode(invalid),copy))return 236;
+        m.lag=0;
+        if(readings::decode(readings::encode(invalid),copy))return 237;
+        m.lag=100;m.cloud=0;
+        if(readings::decode(readings::encode(invalid),copy))return 238;
         copy.label(0,true);
         if(![readings::paired(copy) containsString:@"Measured 49"])return 213;
         start(true);

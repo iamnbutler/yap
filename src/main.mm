@@ -261,6 +261,8 @@ static void finish(double release=0);
 static void syncEditor(bool user=false);
 static void textChange(NSString *);
 static bool drainInput();
+static void finishedCloud(Token,unsigned,const string&);
+static void remainingCloud(NSURLSessionWebSocketTask*,NSURLSessionWebSocketMessage*,NSError*);
 #include "follow.hpp"
 static bool live(){
     return !demo && engine.session.gate.phase==Live && !stopping;
@@ -901,8 +903,8 @@ static void changed(){
         takeClock.final=CACurrentMediaTime();
         takeClock.parakeet=engine.nativeFinals>0;
     }
-    follow::halt();
     if(practice){finishedReading(s.gate.token,text);return;}
+    follow::halt();
     if(!text.length){timed(Trouble,@"No speech detected",2);return;}
     last=text;
     auto t=s.gate.token;
@@ -1127,7 +1129,7 @@ static NSMenu *timingMenu(const Timings& sample){
     if(follow::requested&&follow::credential.length)follow::requested=false;
     else if(follow::readKey(true))follow::requested=true;
     else{status(@"No OpenAI key · Running locally");return;}
-    follow::failed=false;
+    readings::closeScore();follow::failed=false;
     [NSUserDefaults.standardUserDefaults setBool:follow::requested forKey:@"OpenAIFollow"];
     if(studyActive())[checkWindow displayPrompt];
     status(nil);

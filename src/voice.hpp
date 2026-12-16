@@ -153,11 +153,12 @@ inline bool readOpening(const Tape& tape,std::span<const float> x,unsigned& entr
     return feed(x.subspan(n))||resumed;
 }
 struct Sample {
-    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0,onset=0,drain=0,entry=0;
+    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0,onset=0,drain=0,entry=0,remote=0,lag=0;
     bool valid(bool read)const{
-        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed&&!onset&&!drain&&!entry;
+        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed&&!onset&&!drain&&!entry&&!remote&&!lag;
         return read&&source<=2&&cloud<=3&&level<=121&&finish&&
             bool(apple)==bool(elapsed)&&(!apple||source==2)&&onset<=drain&&
+            bool(remote)==bool(lag)&&(!remote||(cloud&&lag<=2001))&&
             entry<=Unknown&&(!entry||entry==Unknown||(audio>=300&&level));
     }
 };

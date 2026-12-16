@@ -111,6 +111,18 @@ inline bool patchAllowed(unsigned hits,unsigned run,bool sameLetters,bool simila
 inline bool compareReading(Token pin,Token source,unsigned prompt,unsigned index,bool visible,bool eligible,bool scored){
     return pin!=0&&pin==source&&prompt<50&&index==0&&visible&&eligible&&!scored;
 }
+enum class Receipt { Drop, Listen, Score };
+constexpr unsigned scoreLimit=2000000;
+inline Receipt remoteReading(Gate g,Token pinned,unsigned line,bool visible,bool consent,bool clean,bool recorded,
+    bool sealed,bool identified,bool committed,bool completed,unsigned age){
+    if(g.phase!=Issued||!compareReading(pinned,g.token,line,0,visible,clean,recorded)
+        ||!consent||!sealed||age>=scoreLimit)return Receipt::Drop;
+    if((committed||completed)&&!identified)return Receipt::Drop;
+    return committed&&completed?Receipt::Score:Receipt::Listen;
+}
+inline bool sealedReading(unsigned segments,unsigned pending,bool partial,bool writing,bool committed,bool waiting){
+    return segments==1&&pending==0&&!partial&&!writing&&(committed!=waiting);
+}
 enum class CheckResult { Outside,Score,Drop };
 inline CheckResult review(Token pinned,Token take,unsigned id,bool shown,bool issued){
     if(!pinned)return CheckResult::Outside;
