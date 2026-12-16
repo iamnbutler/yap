@@ -35,11 +35,30 @@ static void changed();
 static void asset(bool);
 static void **sampleReading(Token,int,const string&,int);
 extern "C" void yap_installed(bool ok){dispatch_async(dispatch_get_main_queue(),^{asset(ok);});}
+namespace follow {static void halt(bool);}
+static unsigned signAge(Token t){
+    if(!t||t!=takeClock.token||takeClock.stop<=0)return signLimit;
+    double elapsed=(CACurrentMediaTime()-takeClock.stop)*1e6;
+    return elapsed>=0&&elapsed<signLimit?unsigned(elapsed):signLimit;
+}
 extern "C" void yap_result(uint64_t t,int i,const char *s,const char *p,int status){
     string stable=s,tail=p;
     dispatch_async(dispatch_get_main_queue(),^{
+        unsigned age=status==5||status==1?signAge(t):signLimit;
+        if(status==5&&age<signLimit){
+            if(unsigned wait=engine.signs(t,i,stable,age)){
+                if(!takeClock.text)takeClock.text=CACurrentMediaTime();
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,wait*NSEC_PER_USEC),dispatch_get_main_queue(),^{
+                    if(!engine.waiting(t,i))return;
+                    auto comparison=sampleReading(t,i,"",5);
+                    if(engine.receive(t,i,"","",8,comparison)&&(!testing||spokenFixture||practice))changed();
+                });
+                follow::halt(false);
+                return;
+            }
+        }
         void **comparison=(status==5||(status>0&&status<=3))?sampleReading(t,i,stable,status):nullptr;
-        if(engine.receive(t,i,stable,tail,status,comparison)){
+        if(engine.receive(t,i,stable,tail,status,comparison,age)){
             if(takeClock.token==t&&!takeClock.text&&(!stable.empty()||!tail.empty()))
                 takeClock.text=CACurrentMediaTime();
             if(status==1&&engine.streams.contains(i)){
@@ -852,6 +871,7 @@ static int exactInsert(id field,CFRange range,NSString *text){
 }
 #include "deliver.hpp"
 static void changed(){
+    if(stopping)return;
     syncEditor();
     auto &s=engine.session;
     if(engine.fault){
@@ -882,6 +902,7 @@ static void finish(){
     auto t=engine.session.gate.token;
     finishing=t;
     if(!stopAudio(true)){fail(@"Audio interrupted · Check Copy Last Transcript");return;}
+    engine.seal();
     if(!practice){
         target=outside();
         if(!target&&NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==NSRunningApplication.currentApplication.processIdentifier)
@@ -897,8 +918,8 @@ static void finish(){
     }
     mode=Working;
     dispatch_async(dispatch_get_main_queue(),^{
-        if(t!=engine.session.gate.token||engine.session.gate.phase!=Live)return;
-        engine.seal();stopping=false;changed();
+        if(!resumeStop(engine.session.gate,t,finishing,stopping))return;
+        stopping=false;changed();
         later(12,^{
             auto &s=engine.session;
             if(s.gate.token==t&&s.gate.phase==Drain){

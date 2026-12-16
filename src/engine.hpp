@@ -25,7 +25,7 @@ struct Engine {
         int fastStatus=0,fullStatus=0;
         string fastText,fullText;
         const Decoder *native=nullptr;
-        bool leading=false;
+        bool leading=false,signs=false;
         void push(const float *data,int n) {
             if(!fastStatus)speech_push(fast,data,n);
             if(!fullStatus)(native?native->append:speech_push)(full,data,n);
@@ -96,9 +96,31 @@ struct Engine {
         tape.key();
         session.edit(std::move(s),tape.frames);
     }
-    bool receive(Token t,int slot,string stable,string tail,int status,void** comparison=nullptr){
+    bool waiting(Token t,int slot)const{
+        auto k=streams.find(slot);
+        return session.gate.token==t&&k!=streams.end()&&k->second.signs;
+    }
+    unsigned signs(Token t,int slot,string_view stable,unsigned age){
+        auto found=streams.find(slot);
+        if(found==streams.end()||session.runs.size()!=1||stable.find('C')==stable.npos)return 0;
+        auto &pair=found->second;
+        auto &v=session.runs.front();
+        bool open=!pair.fastStatus&&!pair.fullStatus&&pair.fast&&session.active<0;
+        bool clean=!session.incomplete&&!v.typed&&!v.final&&session.edits.empty()&&session.useDictionary;
+        unsigned wait=signBudget(session.gate,t,unsigned(slot),unsigned(session.runs.size()),pair.native,open,clean,possibleSigns(stable,v.support),age);
+        if(wait){
+            pair.signs=true;pair.fullStatus=1;pair.fullText=stable;
+        }
+        return wait;
+    }
+    bool receive(Token t,int slot,string stable,string tail,int status,void** comparison=nullptr,unsigned age=signLimit){
         if(t!=session.gate.token || !streams.contains(slot))return false;
         auto &pair=streams.at(slot);
+        if(pair.signs){
+            auto answer=signReply(status,age);
+            if(answer==ContinueSigns)return false;
+            if(answer==ReadSigns)session.runs[0].support=stable;
+        }
         if(pair.native&&(status==0||status==1)&&!pair.fastStatus&&!pair.fullStatus&&unsigned(slot)<session.runs.size()&&session.edits.empty()){
             auto &v=session.runs[slot];
             if(!v.typed&&!v.final){
@@ -128,7 +150,7 @@ struct Engine {
         if(error && unsigned(slot)<session.runs.size())text=session.runs[slot].value(false);
         if(pair.native&&decision==Full&&!text.empty())++nativeFinals;
         else if(unsigned(slot)<session.runs.size())session.runs[slot].support.clear();
-        if(comparison&&!*comparison&&pair.native&&decision==Full&&status==5&&!pair.fastStatus&&
+        if(comparison&&!*comparison&&pair.native&&decision==Full&&(status==5||pair.signs)&&!pair.fastStatus&&
            session.gate.phase==Drain&&session.active<0&&slot==0&&session.runs.size()==1&&session.edits.empty())
             *comparison=std::exchange(pair.fast,nullptr);
         pair.drop();streams.erase(slot);

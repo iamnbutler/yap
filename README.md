@@ -41,6 +41,8 @@ The first command downloads approximately 609 MB of [Parakeet Unified English Co
 
 **Dictionary** keeps custom spellings and aliases on this Mac. Add one per line, such as `pine desk => PineDesk`. Imported terms can be reviewed before you save. **Voice Check** lets you read 50 short prompts at your own pace. It scores each stage of recognition without inserting the results into another app. Choose **View Scores → Compare** to see which local model made fewer word errors on the same recordings. Apple’s fast recognizer can finish up to two seconds after the take. Ordinary dictation never waits for that comparison.
 
+If Parakeet returns an uncertain C and the local recognizers have evidence of plus signs, Yap can check Apple’s final transcript until 96 ms after you stop speaking. It restores C++ only with both signs and matching nearby words. This check is limited to one unedited speech segment. It uses no network. The “Yap ready” time includes this check.
+
 ## Privacy
 
 - Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.
@@ -57,6 +59,7 @@ make check           # sanitized C++ tests and offline installer checks
 make verify          # CBMC on the decision functions, including fault controls
 make test            # both checks, simulated delivery, editor, speech replay and renders
 make native-check    # local Parakeet replays with the optional model installed
+YAP_NATIVE_TEST=1 YAP_LONG_PACING=1 make pacing  # 60 seconds of generated speech and animation
 ```
 
 The checks run with CBMC 6.11.0. Set `CBMC=/path/to/cbmc` on the make command if needed. The proofs cover the C++ decisions about recording, corrections and delivery. Speech and app integration tests use generated voices. The separate `make follow-check` uses a configured API key and sends two generated clips to the live service.

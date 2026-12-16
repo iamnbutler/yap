@@ -114,6 +114,67 @@ static void lexiconTests(){
     }
     puts("Dictionary rules, literal edits, homonyms, C++ evidence, rejection and 4000 byte sequences passed");
 }
+static void signTests(){
+    Decoder local={
+        [](Token t,unsigned slot,double hz){return speech_begin(t,int(slot),hz,false);},
+        speech_push,speech_end,speech_drop
+    };
+    Engine e;
+    std::vector<float> x(1024,.02f);
+    string raw="Use C for the build", plus="Use C++ for the build";
+    for(auto v:{"Use C# for this build","Use the letter C for this build","We use C sharp for this build","C plus another thing",
+        "Spell C exactly for this build","Compile src/C.mm for this build","Use \"C for the build\"","C++ for this build","We use USB-C for that","C"}){
+        assert(!possibleSigns(v,"Use C+ for this build"));
+    }
+    assert(!possibleSigns(raw,"")&&!possibleSigns(raw,plus)&&!possibleSigns(raw,"Use C + plus for the build"));
+    assert(possibleSigns("Use C ?? for the build","")&&possibleSigns(raw,"Use C+ for the build"));
+    for(int k=0;k<17;k++){
+        e.preferred=k==6?nullptr:&local;
+        assert(e.start(16000));auto t=e.session.gate.token;
+        e.feed(x);
+        assert(e.receive(t,0,"","Use C+ for the build",0));
+        if(k==8)e.typed("Term");
+        if(k==9)assert(e.session.replace(t,4,6,"Swift"));
+        if(k==10)e.session.useDictionary=false;
+        if(k==11)assert(e.receive(t,0,plus,"",1));
+        assert(!e.signs(t,0,raw,33000));
+        e.seal();
+        assert(!e.signs(t-1,0,raw,1)&&!e.signs(t,1,raw,1)&&!e.signs(t,0,raw,96000));
+        void *handle=nullptr;
+        if(k>=6&&k<=11){
+            if(k==7)e.session.incomplete=true;
+            assert(!e.signs(t,0,raw,33000));
+            assert(e.receive(t,0,raw,"",5));
+            assert(e.session.issue()&&!streams);
+            if(k==9)assert(e.session.output().find("Swift")!=string::npos);
+            if(k==11)assert(e.session.output()==plus+".");
+            e.session.useDictionary=true;
+            continue;
+        }
+        string candidate=k==12?"Use C ?? for the build":raw;
+        auto before=e.session.output(false);
+        assert(e.signs(t,0,candidate,33000)==63000);
+        assert(e.waiting(t,0)&&!e.waiting(t-1,0)&&!e.signs(t,0,"C++",0));
+        assert(!e.receive(t,0,"","Other",0)&&!e.receive(t,0,"","Other",9)&&!e.receive(t,0,"Other","",5));
+        assert(e.session.output(false)==before&&!e.session.issue()&&e.session.gate.phase==Drain);
+        if(k==5){
+            e.abort();
+            assert(!e.waiting(t,0)&&!e.receive(t,0,"","",8)&&!e.receive(t,0,plus,"",1)&&!streams);
+            continue;
+        }
+        int status=k==2?8:k==3?2:k==4?3:1;
+        auto witness=k==13?"Use C+ for the build":k==14?"Other C++ in the example":k==15?"Use C# for the build":plus;
+        assert(e.receive(t,0,witness,"",status,&handle,k==1?96000:k==16?100001:95999));
+        assert(!e.waiting(t,0)&&e.session.issue()&&!e.session.issue()&&e.nativeFinals==1&&!e.fault);
+        auto chosen=e.session.output();
+        assert(chosen==(k==0||k==12?plus:raw)+".");
+        assert(!e.receive(t,0,plus,"",1)&&!e.receive(t,0,"","",8)&&e.session.output()==chosen);
+        assert(bool(handle)==(k==2));
+        if(handle){speech_end(handle,true);speech_drop(handle);}
+        assert(streams==0);
+    }
+    puts("Spoken symbols, literal C, time limit, cancellation, ignored late evidence and comparison passed");
+}
 static void nativeRace(){
     Decoder local={
         [](Token t,unsigned slot,double rate){return speech_begin(t,int(slot),rate,false);},
@@ -507,6 +568,7 @@ int main(){
     optionTests();
     ingress();
     corrections();
+    signTests();
     nativeRace();
     revisions();
     race();

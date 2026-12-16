@@ -215,6 +215,28 @@ int main() {
     claim(!term||(voice&&!risk&&digits&&tech));
     claim(!term||!alias||custom);
     claim(!voice||risk||!digits||!tech||(!custom&&alias)||term);
+    {
+        Gate g={nondet_ull(),Phase(nondet_uint()),nondet_uint()};
+        Token t=nondet_ull();
+        unsigned slot=nondet_uint(),runs=nondet_uint(),age=nondet_uint();
+        bool local=nondet_bool(),free=nondet_bool(),clean=nondet_bool(),unresolved=nondet_bool();
+        Token closing=nondet_ull();
+        bool released=resumeStop(g,t,closing,free);
+        claim(!released||(t!=0&&g.token==t&&closing==t&&free));
+        claim(!released||(g.phase==Drain||g.phase==Polish));
+        claim(!t||g.token!=t||closing!=t||!free||(g.phase!=Drain&&g.phase!=Polish)||released);
+        claim(!resumeStop(g,t,closing,false));
+        unsigned wait=signBudget(g,t,slot,runs,local,free,clean,unresolved,age);
+        claim(!wait||(g.token==t&&g.phase==Drain&&g.pending==1&&slot==0&&runs==1));
+        claim(!wait||(local&&free&&clean&&unresolved&&age<96000));
+        claim(!wait||wait==96000-age);
+        claim(g.token!=t||g.phase!=Drain||g.pending!=1||slot||runs!=1||!local||!free||!clean||!unresolved||age>=96000||wait);
+        int status=int(nondet_uint());
+        SignReply reply=signReply(status,age);
+        claim((reply==ReadSigns)==(status==1&&age<96000));
+        claim((reply==ContinueSigns)==(status!=1&&status!=2&&status!=3&&status!=8));
+        claim(!wait||signReply(1,age+wait)==CloseSigns);
+    }
     bool plus=plusEvidence(voice,closed,same,amb,hits,risk);
     claim(!plus||(voice&&closed&&same&&!amb&&!risk&&hits>=2&&hits<=10));
     claim(!voice||!closed||!same||amb||risk||hits<2||hits>10||plus);

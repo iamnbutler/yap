@@ -2,7 +2,14 @@
 set -eu
 dir=$(mktemp -d)
 trap 'find "$dir" -type f -delete; rmdir "$dir"' EXIT
-say -v Samantha -r 160 -o "$dir/pulse.aiff" "Please open the file and check the spelling before we ship it. Bring the blue folder to the studio on Monday."
+line="Please open the file and check the spelling before we ship it. Bring the blue folder to the studio on Monday."
+sample="$line"
+if test -n "${YAP_LONG_PACING:-}"; then
+    for segment in {1..10}; do
+        sample="$sample On the next page, compare these two paragraphs and keep the changes. $line"
+    done
+fi
+say -v Samantha -r 160 -o "$dir/pulse.aiff" "$sample"
 "$1" --pacing "$dir/pulse.aiff" >"$dir/stats" 2>&1 &
 pid=$!
 for n in {1..90};do

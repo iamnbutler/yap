@@ -47,6 +47,27 @@ inline string spoken(string_view x){
     }
     return r;
 }
+inline bool possibleSigns(string_view raw,string_view hint){
+    bool plus=hint.find('+')!=hint.npos||hint.find("plus")!=hint.npos||hint.find("Plus")!=hint.npos;
+    if(!plus&&raw.find("??")==raw.npos)return false;
+    auto text=spoken(raw);
+    if(plus&&standardDictionary().format(text,hint).find("C++")!=string::npos)return false;
+    auto w=symbolWords(text);
+    if(w.size()<3)return false;
+    Quotes quote(text);
+    for(size_t i=0;i<w.size();++i){
+        auto &v=w[i];
+        if(v.key!="c"||text[v.start]!='C'||quote.contains(v.start,v.end))continue;
+        size_t end=v.end;
+        if(text.compare(end,2,"??")==0)end+=2;
+        else if(!plus)continue;
+        if(!spokenSpan(text,v.start,end)||!contextOK(w,i,i,"cplusplus"))continue;
+        if(i+1<w.size()&&(w[i+1].key=="plus"||w[i+1].key=="sharp"))continue;
+        if(i&&w[i-1].key=="letter")continue;
+        return true;
+    }
+    return false;
+}
 struct Run {
     bool typed=false, final=false;
     string literal, stable, tail, follow, support;

@@ -48,6 +48,9 @@ inline Change step(Gate g, Action e) {
     r.accepted = true;
     return r;
 }
+inline bool resumeStop(Gate g,Token t,Token pending,bool blocked){
+    return blocked&&t&&pending==t&&t==g.token&&(g.phase==Drain||g.phase==Polish);
+}
 inline bool permit(Gate g, Token token, Token finishing, bool trusted, bool sameTarget, bool hidden, bool secure, bool nonempty, bool complete) {
     return g.token == token && g.phase == Issued && token == finishing && finishing && trusted && sameTarget && hidden && !secure && nonempty && complete;
 }
@@ -116,6 +119,16 @@ inline CheckResult review(Token pinned,Token take,unsigned id,bool shown,bool is
 }
 inline bool personalTerm(bool spoken,bool protectedSpan,bool sameDigits,bool personal,bool alias,bool scoped){
     return spoken&&!protectedSpan&&sameDigits&&scoped&&(!alias||personal);
+}
+constexpr unsigned signLimit=96000;
+inline unsigned signBudget(Gate g,Token token,unsigned slot,unsigned runs,bool local,bool available,bool clean,bool unresolved,unsigned age){
+    return g.token==token && g.phase==Drain && g.pending==1 && slot==0 && runs==1 &&
+        local && available && clean && unresolved && age<signLimit?signLimit-age:0;
+}
+enum SignReply { ContinueSigns, CloseSigns, ReadSigns };
+inline SignReply signReply(int status,unsigned age){
+    if(status==1&&age<signLimit)return ReadSigns;
+    return status==1||status==2||status==3||status==8?CloseSigns:ContinueSigns;
 }
 inline bool plusEvidence(bool letter,bool completed,bool exactPlus,bool collision,unsigned hits,bool protectedSpan){
     return letter&&completed&&exactPlus&&!collision&&hits>=2&&hits<=10&&!protectedSpan;

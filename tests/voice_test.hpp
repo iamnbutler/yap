@@ -38,7 +38,11 @@ static int voiceCheckTests(NSString* audio=nil){
         [form chooseIndex:0];start(true);
         [form chooseIndex:2];
         if(form->study.page!=0||!mockWords("synthetic unrelated phrase in a room"))return 175;
-        finish();pump(.05);
+        finish();
+        if(!stopping||s.gate.phase!=Polish||!finishing||panel.visible)return 223;
+        changed();
+        if(!stopping||s.gate.phase!=Polish||!practice||!form->pendingTake||form->study.measured(0))return 224;
+        pump(.05);
         if(!safe()||!form->study.measured(0)||form->study.total().delivered==0||![form.heard.stringValue containsString:@"unrelated"])return 176;
         form.omit.state=NSControlStateValueOn;[form label:nil];
         if(form->study.total().reads)return 177;
@@ -87,11 +91,16 @@ static int voiceCheckTests(NSString* audio=nil){
         [window orderOut:nil];finish();pump(.04);
         if(!safe()||form->study.total().reads!=2)return 189;
         [window orderBack:nil];
-        [form chooseIndex:4];start(true);
-        if(s.voice(0)!=0||s.closeVoice()!=0)return 190;
-        auto t=practice;finish();pump(.02);[window close];pump(.02);
-        if(!safe()||studyActive()||s.hear(t,0,"never deliver","",true))return 191;
-        [window orderBack:nil];
+        for(bool queued:{false,true}){
+            [form chooseIndex:4];start(true);
+            if(s.voice(0)!=0||s.closeVoice()!=0)return 190;
+            auto t=practice;finish();
+            if(!stopping||s.gate.phase!=Drain)return 225;
+            if(!queued)pump(.02);
+            [window close];pump(.02);
+            if(!safe()||stopping||studyActive()||s.hear(t,0,"never deliver","",true))return 191;
+            [window orderBack:nil];
+        }
         form->study={};
         [form chooseIndex:20];if(!capture(@"voice-check"))return 192;
         start(true);if(!mockWords(string(voice::list[20].text)))return 193;
@@ -124,6 +133,37 @@ static int voiceCheckTests(NSString* audio=nil){
             auto original=readings::encode(recorded);
             yap_result(readToken,0,"a later repeat","",1);pump(.02);
             if(![terms::read(file) isEqual:original]||!safe())return 210;
+            static Decoder finished={nullptr,nullptr,[](void*,bool){},[](void*){}};
+            for(unsigned k=0;k<3;k++){
+                [form chooseIndex:k+1];start(true);
+                auto token=practice;
+                if(!token||s.voice(0)!=0||s.closeVoice()!=0)return 216;
+                auto fast=speech_begin(0,0,16000,true);
+                if(!fast)return 217;
+                engine.streams.emplace(0,Engine::Pair{fast,nullptr,0,0,{},{},&finished});
+                finish();
+                yap_result(token,0,"Build the new C ?? app","",5);
+                __block bool waiting=false;
+                dispatch_async(dispatch_get_main_queue(),^{
+                    waiting=engine.waiting(token,0)&&!panel.visible;
+                    if(k==2)discardTake();
+                });
+                if(!k)yap_result(token,0,"Build the new C++ app","",1);
+                pump(.16);
+                if(!waiting||!safe()||engine.waiting(token,0))return 218;
+                if(k==2){
+                    if(readings::reference.take||form->study.measured(k+1))return 219;
+                    continue;
+                }
+                NSString *result=k?@"Build the new C?? app.":@"Build the new C++ app.";
+                if(![result isEqual:form.heard.stringValue])return 220;
+                if(k){
+                    if(!readings::reference.stream||form->study.rows[k+1].sample.apple)return 221;
+                    yap_result(token,0,"Build the new C++ app","",1);pump(.03);
+                }
+                if(!safe()||readings::reference.take||!form->study.rows[k+1].sample.apple||![result isEqual:form.heard.stringValue])return 222;
+            }
+            puts("Host symbol deadline, timely rescue, silent cancellation and late score-only callback passed");
         }
         for(unsigned j=0;j<50;j++){
             auto phrase=voice::list[j];
@@ -135,7 +175,7 @@ static int voiceCheckTests(NSString* audio=nil){
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 195;
         [form compareResults:nil];
         if(!capture(@"voice-comparison")||![form.metrics.stringValue containsString:@"All pairs"]||
-           ![form.metrics.stringValue containsString:@"Apple 78 ms"]||
+           ![form.metrics.stringValue containsString:@"Apple 78 ms"]||![form.metrics.stringValue containsString:@"Yap ready 31 ms"]||
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 211;
         if([form.privacy.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.privacy.bounds),2048)].height>NSHeight(form.privacy.bounds)+1)return 215;
         if(!readings::decode(readings::encode(form->study),copy)||![readings::both(copy)isEqual:readings::both(form->study)])return 212;

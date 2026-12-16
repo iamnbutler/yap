@@ -95,7 +95,7 @@ static NSString *paired(const voice::Study& s){
         if(!r.n)[out appendFormat:@"%-19s     —\n",name];
         else [out appendFormat:@"%-19s %5u %7u %7u %10u %7u\n",name,r.n,r.words,r.apple,r.raw,r.final];
     }
-    if(apple.size())[out appendFormat:@"\nMedian after stop    Apple %@    Parakeet %@\n",median(apple),median(native)];
+    if(apple.size())[out appendFormat:@"\nMedian after stop    Apple %@    Yap ready %@\n",median(apple),median(native)];
     else [out appendString:@"\nNo pairs yet. Read with Parakeet to compare.\n"];
     [out appendFormat:@"\nMeasured %u    Parakeet %u    Paired %u\n",observed,primary,table[5].n];
     [out appendFormat:@"Level %@    First result %@    Finish %@\n",median(level,true),median(first),median(finish)];
