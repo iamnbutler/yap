@@ -60,7 +60,7 @@ static int pageReceiver(){
 static int pageTest(){
     if(!AXIsProcessTrusted()||!appearance())return 22;
     testing=true;
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];panelSetup();panel.alphaValue=0;
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];panelSetup();panel.alphaValue=underlay.alphaValue=0;
     auto prior=NSWorkspace.sharedWorkspace.frontmostApplication;
     NSTask *task=[NSTask new];task.executableURL=NSBundle.mainBundle.executableURL;
     task.arguments=@[@"--page-receiver"];task.environment=@{};

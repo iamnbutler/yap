@@ -354,6 +354,38 @@ static void clearWriter(){
 @implementation DeckRoot
 -(BOOL)isFlipped {return YES;}
 @end
+static NSPanel *underlay;
+static constexpr int shadeScale=1,halo=32;
+static NSBitmapImageRep *silhouette(NSBitmapImageRep *input,CGFloat h){
+    NSBitmapImageRep *im=bitmap(frameWidth,h,1,^{
+        NSGraphicsContext.currentContext.imageInterpolation=NSImageInterpolationHigh;
+        [input drawInRect:NSMakeRect(0,0,frameWidth,h) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+    });
+    auto b=bitmap(frameWidth+2*halo,h+2*halo,shadeScale,^{
+        auto shadow=[NSShadow new];
+        shadow.shadowOffset=NSMakeSize(0,-4);
+        shadow.shadowBlurRadius=16;
+        shadow.shadowColor=[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:.30];
+        [shadow set];
+        [im drawInRect:NSMakeRect(halo,halo,frameWidth,h) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    });
+    constexpr int pad=halo*shadeScale;
+    int w=im.pixelsWide,hp=im.pixelsHigh;
+    if(w+2*pad!=b.pixelsWide||hp+2*pad!=b.pixelsHigh||im.bitsPerPixel!=32||b.bitsPerPixel!=32||!im.bitmapData||!b.bitmapData)return nil;
+    auto base=im.bitmapData,buf=b.bitmapData;
+    auto rowWidth=im.bytesPerRow,outWidth=b.bytesPerRow;
+    for(int y=-pad;y<hp+pad;++y){
+        auto row=buf+(y+pad)*outWidth;
+        for(int x=-pad;x<w+pad;++x){
+            auto dst=row+(x+pad)*4;
+            int a=unsigned(x)<unsigned(w)&&unsigned(y)<unsigned(hp)?base[y*rowWidth+x*4+3]:0;
+            int density=a>=180?0:std::clamp(((int(dst[3])-a)*255+(255-a)/2)/(255-a),0,255)*(180-a)/180;
+            dst[0]=dst[1]=dst[2]=0;
+            dst[3]=density;
+        }
+    }
+    return b;
+}
 @interface CasePlate:NSView
 -(void)refresh;
 @end
@@ -365,7 +397,7 @@ static void clearWriter(){
     auto match=[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
     bool dark=[match isEqual:NSAppearanceNameDarkAqua];
     bool solid=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-    static NSBitmapImageRep *plates[2];
+    static NSBitmapImageRep *plates[2],*shades[2];
     static unsigned mode[2];
     unsigned i=h==restHeight?0:1,key=dark+solid*2;
     if(!plates[i]||mode[i]!=key){
@@ -373,9 +405,11 @@ static void clearWriter(){
             baseTint(h,dark,solid);
             housing(h);
         }),dark,solid);
+        shades[i]=silhouette(plates[i],h);
         mode[i]=key;
     }
     self.layer.contents=(__bridge id)plates[i].CGImage;
+    underlay.contentView.layer.contents=(__bridge id)shades[i].CGImage;
 }
 @end
 static NSView *face,*cover;
@@ -555,7 +589,8 @@ static void resizeDeck(unsigned lines){
         [panel setFrame:next display:NO];
         panel.contentView.bounds=NSMakeRect(0,0,frameWidth,panelPoints(lines));
         [face setNeedsDisplay:YES];
-        [panel invalidateShadow];
+        auto extent=round(baseWidth*halo/frameWidth);
+        [underlay setFrame:NSInsetRect(next,-extent,-extent) display:NO];
     }
     face.frame=NSMakeRect(0,0,W,height);
     if(!NSEqualRects(casing.frame,panel.contentView.bounds)){
@@ -690,9 +725,26 @@ static void panelSetup(){
     panel.title=@"Yap C++";panel.animationBehavior=NSWindowAnimationBehaviorNone;
     panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
     panel.floatingPanel=YES;panel.level=NSStatusWindowLevel;
-    panel.hasShadow=YES;panel.hidesOnDeactivate=NO;panel.ignoresMouseEvents=YES;
+    panel.hasShadow=NO;panel.hidesOnDeactivate=NO;panel.ignoresMouseEvents=YES;
     panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
     panel.contentView=[[DeckRoot alloc]initWithFrame:NSMakeRect(0,0,frameWidth,panelPoints(5))];
+    underlay=[[NSPanel alloc]initWithContentRect:NSInsetRect(panel.frame,-halo,-halo) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    underlay.animationBehavior=NSWindowAnimationBehaviorNone;
+    underlay.excludedFromWindowsMenu=YES;
+    underlay.releasedWhenClosed=NO;
+    underlay.opaque=NO;
+    underlay.backgroundColor=NSColor.clearColor;
+    underlay.ignoresMouseEvents=YES;
+    underlay.hidesOnDeactivate=NO;
+    underlay.level=panel.level;
+    underlay.hasShadow=NO;
+    underlay.collectionBehavior=panel.collectionBehavior;
+    underlay.accessibilityElement=NO;
+    underlay.contentView=[[DeckRoot alloc]initWithFrame:NSMakeRect(0,0,frameWidth+2*halo,panelPoints(5)+2*halo)];
+    underlay.contentView.layer=[CALayer layer];
+    underlay.contentView.layer.contentsScale=shadeScale;
+    underlay.contentView.wantsLayer=YES;
+    [panel addChildWindow:underlay ordered:NSWindowBelow];
     casing=[[CasePlate alloc]initWithFrame:NSZeroRect];
     casing.layer=[CALayer layer];casing.layer.contentsScale=2;
     casing.wantsLayer=YES;
@@ -1253,6 +1305,8 @@ static bool dragRange(NSRange range){
 static int interactionCheck(){
     if(!scopeView || !scope::pipeline)return 12;
     if(!casing.layer.contents||CGImageGetHeight((__bridge CGImageRef)casing.layer.contents)!=2*panelPoints(5))return 61;
+    if(!underlay||underlay.parentWindow!=panel||underlay.visible||underlay.hasShadow||panel.hasShadow||
+       !underlay.ignoresMouseEvents||underlay.canBecomeKeyWindow||underlay.accessibilityElement)return 181;
     if(!checkFaces())return 59;
     NSImageRep *board=boardImage.representations.firstObject;
     if(!board||board.pixelsWide!=W*4||board.pixelsHigh!=restHeight*4)return 56;
@@ -1362,6 +1416,10 @@ static int interactionCheck(){
         if(row>1)para=[para stringByAppendingFormat:@"\n%@",lines[row-1]];
         s.hear(token,i,"",utf(para),false);syncEditor();pump(.02);
         printf("lines %d: top %.0f, height %.0f, scroll %.0f\n",row,NSMaxY(panel.frame),NSHeight(panel.frame),NSMinY(scroll.contentView.bounds));
+        auto plane=(__bridge CGImageRef)underlay.contentView.layer.contents;
+        if(!plane||CGImageGetHeight(plane)!=shadeScale*(panelPoints(row)+2*halo)||
+           CGImageGetWidth(plane)!=shadeScale*(frameWidth+2*halo)||!underlay.visible||
+           !NSEqualRects(underlay.frame,NSInsetRect(panel.frame,-halo,-halo)))return 182;
         if(NSMaxY(panel.frame)!=start||lineCount!=rows(row))return 14;
         if(NSHeight(panel.frame)!=panelPoints(row)||NSHeight(face.frame)!=panelHeight(row)||NSHeight(scroll.contentView.bounds)!=lineStep*rows(row))return 15;
         if(!NSEqualRects(cover.frame,face.frame)||!NSEqualRects(casing.frame,panel.contentView.bounds)||
@@ -1387,6 +1445,7 @@ static int interactionCheck(){
     captureEditor(@"corrected");
     if(![writer.string hasPrefix:@"Bring the blue folder"])return 19;
     [panel orderOut:nil];pump(.02);
+    if(underlay.visible)return 183;
     if(!live())return 20;
     [panel orderFrontRegardless];
     s.closeVoice();
@@ -1573,7 +1632,7 @@ static int hostcheck(){
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [NSApp finishLaunching];
     panelSetup();
-    panel.alphaValue=0;
+    panel.alphaValue=underlay.alphaValue=0;
     if(!engine.start(48000))return 2;
     place();syncEditor();
     NSRect origin=panel.frame;
@@ -1647,7 +1706,7 @@ int main(int argc,const char **argv){
         if(argc==2&&!strcmp(argv[1],"--voice-info"))return readings::inspect();
         if((argc==2&&!strcmp(argv[1],"--voice-check"))||(argc==3&&!strcmp(argv[1],"--voice-pair"))){
             testing=true;[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];[NSApp finishLaunching];
-            panelSetup();panel.alphaValue=0;
+            panelSetup();panel.alphaValue=underlay.alphaValue=0;
             int code=voiceCheckTests(argc==3?@(argv[2]):nil);
             if(code)printf("Voice Check failed %d\n",code);
             return code;

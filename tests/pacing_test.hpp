@@ -93,7 +93,9 @@ static int pacingTest(NSString *path){
         cpu*(1e-7*scale.numer/scale.denom)/measured,end.ri_phys_footprint/1048576.,measured);
     printf("height=%.0f rows=%u fixedTop=%d\n",NSHeight(panel.frame),lineCount,topEdge==NSMaxY(panel.frame));
     updated=updated&&topEdge==NSMaxY(panel.frame);
+    if(!underlay.visible||!underlay.ignoresMouseEvents||!NSEqualRects(underlay.frame,NSInsetRect(panel.frame,-halo,-halo)))return 49;
     discardTake();pump(.15);
+    if(underlay.visible)return 50;
     std::sort(frames.begin(),frames.end());
     double first=0,prev=0;
     unsigned unique=0,count=0,skipped=0;

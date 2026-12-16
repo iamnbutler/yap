@@ -92,7 +92,7 @@ static int deliveryTest(){
     if(!AXIsProcessTrusted()){puts("Enable control access for Yap C++ to run this test");return 22;}
     testing=true;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    [NSApp finishLaunching];panelSetup();panel.alphaValue=0;
+    [NSApp finishLaunching];panelSetup();panel.alphaValue=underlay.alphaValue=0;
     NSRunningApplication *prior=NSWorkspace.sharedWorkspace.frontmostApplication;
     NSTask *task=[NSTask new];
     task.executableURL=NSBundle.mainBundle.executableURL;

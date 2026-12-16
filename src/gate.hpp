@@ -85,6 +85,13 @@ const unsigned pitch=17,restHeight=232;
 inline unsigned panelPoints(unsigned n){return restHeight+pitch*(rows(n)-rows(0));}
 const unsigned bodyWidth=526,loopWidth=17;
 inline unsigned caseWidth(){return bodyWidth+loopWidth;}
+inline unsigned editHorizon(Token pos,Token count,bool trailing,bool samePrefix,bool matches,bool anchored){
+    if(pos>=count)return 0;
+    if(matches&&(samePrefix||(trailing&&anchored)))return 1;
+    if(!samePrefix||!trailing)return 0;
+    unsigned cap=pos?3u:5u;
+    return count-pos<cap?unsigned(count-pos):cap;
+}
 inline bool canEdit(Gate g, Token t, Token size,Token lo,Token hi){
     return g.phase==Live && g.token==t && lo<=hi && hi<=size;
 }

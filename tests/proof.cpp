@@ -323,6 +323,29 @@ int main() {
     claim(!d.valid || d.stop+(primary||done?0:7)==size);
     claim(!d.valid || !done || !primary);
     claim(left>8000 || size>85 || seen!=left || size<7 || (done&&primary) || d.valid);
+    {
+        bool sameH=nondet_bool(),sameC=nondet_bool();
+        bool hit=predictorHit(left,size,sameH,sameC);
+        claim(!hit||(size<1025&&left==size));
+        claim(!hit||(sameH&&sameC));
+        claim(left!=size||left>=1025||!sameH||!sameC||hit);
+        unsigned cell=predictorIndex(seen,size);
+        claim(cell<8);
+        claim(size!=1024||cell==seen%8);
+        claim(size==1024||cell==((seen%8)+1)%8);
+    }
+    unsigned hop=spectrumHop(left,size,seen);
+    claim(!hop||(left<=8000&&size<=672&&size>=4&&seen>=2&&seen<size-1));
+    claim(hop||left>8000||size>672||size<4||seen<2||seen>=size-1);
+    claim(!hop||(hop>=2&&hop<=64670&&hop==8*left+seen));
+    claim(!hop||(hop*160>=1280*left+201&&hop*160+200<=1280*left+160*size));
+    unsigned origin=nondet_uint(),rowCount=nondet_uint(),sample=nondet_uint();
+    unsigned otherHop=spectrumHop(origin,rowCount,sample);
+    claim(!hop||hop!=otherHop||1280*left+seen*160==1280*origin+sample*160);
+    bool cacheOn=openSpectra(seen,through,done);
+    claim(!cacheOn||(!done&&seen>=17920&&through>seen));
+    claim(done||seen<17920||through<=seen||cacheOn);
+    claim(!cacheOn||!tryLead(base,stored,through,done,primary));
     bool eligible=tryLead(base,stored,through,done,primary);
     claim(!eligible || (base==0&&!done&&!primary&&through==17920&&through<=stored&&stored<=33920));
     claim(!eligible || (stored+leadSamples<=150000&&through+leadSamples==23040));
@@ -347,6 +370,16 @@ int main() {
     claim(done||draft<=fixed||(aligned&&draft<=shown)||take==LongerDraft);
     bool closed=nondet_bool();
     Token end=nondet_ull();
+    {
+        bool tail=nondet_bool(),sameLeft=nondet_bool(),sameWord=nondet_bool(),close=nondet_bool();
+        unsigned scan=editHorizon(i,len,tail,sameLeft,sameWord,close);
+        claim(!scan||(i<len&&scan<=len-i&&scan<=(i?3u:5u)));
+        claim(!scan||(sameLeft&&(tail||sameWord))||(sameWord&&tail&&close));
+        claim(i>=len||!sameWord||(!sameLeft&&!(tail&&close))||scan==1);
+        claim(scan<=1||(sameLeft&&tail&&!sameWord));
+        claim(i>=len||!sameLeft||!tail||scan);
+        claim(i>=len||!sameLeft||!tail||sameWord||scan==len-i||scan==(i?3u:5u));
+    }
     claim(!canEdit(g,a.token,len,i,end) || (g.phase==Live && g.token==a.token && i<=end && end<=len));
     bool write=acceptsVoice(g,a.token,i,len,typed,closed);
     claim(!write || (g.token==a.token && i<len));

@@ -47,6 +47,7 @@ struct Shot {
     unsigned token;
 };
 static std::vector<Shot> observed;
+static unsigned foundShade,missShade,orphan;
 static dispatch_queue_t streamQ;
 @interface WindowProbe:NSObject<SCStreamOutput>
 @end
@@ -59,12 +60,12 @@ static dispatch_queue_t streamQ;
     mach_timebase_info_data_t ticks;mach_timebase_info(&ticks);
     double t=[meta[SCStreamFrameInfoDisplayTime] unsignedLongLongValue]*(1e-9*ticks.numer/ticks.denom);
     auto b=CMSampleBufferGetImageBuffer(buffer);
-    if(!b||CVPixelBufferGetWidth(b)!=frameWidth*2||CVPixelBufferGetHeight(b)!=panelPoints(5)*2||
+    if(!b||CVPixelBufferGetWidth(b)!=frameWidth*2+128||CVPixelBufferGetHeight(b)!=panelPoints(5)*2+128||
        CVPixelBufferGetPixelFormatType(b)!=kCVPixelFormatType_32BGRA||
        CVPixelBufferLockBaseAddress(b,kCVPixelBufferLock_ReadOnly)!=0)return;
     auto ptr=static_cast<unsigned char*>(CVPixelBufferGetBaseAddress(b));
     auto stride=CVPixelBufferGetBytesPerRow(b);
-    auto pixel=[&](int x,int y){return ptr+y*stride+x*4;};
+    auto pixel=[&](int x,int y){return ptr+(y+64)*stride+(x+64)*4;};
     auto area=pixel(800,320);
     auto light=pixel(265,55);
     bool body=area[3]>250&&area[0]<80&&area[1]<80&&area[2]<80;
@@ -89,6 +90,11 @@ static dispatch_queue_t streamQ;
         auto q=pixel(x,x==48||x==970?430:100);
         if(q[3]>249&&q[0]+q[1]+q[2]<670)++shell;
     }
+    auto sample=pixel(504,467);
+    bool edge=sample[3]>239&&sample[0]<243&&sample[1]<243&&sample[2]<243;
+    if(body&&edge)++foundShade;
+    if(body&&!edge)++missShade;
+    if(!body&&edge)++orphan;
     observed.push_back({t,body,led,count>22,shell>=3,stamp});
     CVPixelBufferUnlockBaseAddress(b,kCVPixelBufferLock_ReadOnly);
 }
@@ -100,8 +106,8 @@ static int visible(){
     if(!appearance())return 1;
     panelSetup();
     auto area=panel.screen.visibleFrame;
-    auto shape=NSMakeRect(NSMaxX(area)-frameWidth-20,NSMinY(area)+26,frameWidth,panelPoints(5));
-    auto stage=[[NSWindow alloc]initWithContentRect:shape styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    auto shape=NSMakeRect(NSMaxX(area)-frameWidth-60,NSMinY(area)+60,frameWidth,panelPoints(5));
+    auto stage=[[NSWindow alloc]initWithContentRect:NSInsetRect(shape,-32,-32) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     stage.hasShadow=NO;stage.opaque=YES;stage.level=NSStatusWindowLevel-1;
     stage.backgroundColor=NSColor.whiteColor;stage.ignoresMouseEvents=YES;
     [stage orderFrontRegardless];
@@ -124,7 +130,7 @@ static int visible(){
     if(!monitor||!floor||floor.owningApplication.processID!=getpid())return 3;
     auto cfg=[SCStreamConfiguration new];
     cfg.sourceRect=CGRectOffset(floor.frame,-monitor.frame.origin.x,-monitor.frame.origin.y);
-    cfg.width=frameWidth*2;cfg.height=panelPoints(5)*2;
+    cfg.width=frameWidth*2+128;cfg.height=panelPoints(5)*2+128;
     cfg.minimumFrameInterval=kCMTimeZero;cfg.showsCursor=NO;
     cfg.pixelFormat=kCVPixelFormatType_32BGRA;cfg.queueDepth=4;
     auto filter=[[SCContentFilter alloc]initWithDisplay:monitor includingApplications:@[floor.owningApplication] exceptingWindows:@[]];
@@ -150,8 +156,9 @@ static int visible(){
     std::vector<WindowTimes> calls;
     bool stale=getenv("YAP_STALE_FRAME")!=nullptr;
     bool split=getenv("YAP_TEST_SPLIT")!=nullptr,again=getenv("YAP_TEST_RETURN")!=nullptr;
+    bool early=getenv("YAP_TEST_UNDER_PREFIX")!=nullptr,missing=getenv("YAP_TEST_UNDER_MISS")!=nullptr;
     bool finishPaths=getenv("YAP_TEST_DISMISS")||again;
-    for(int i=-1;i<(stale||split||again||freeze||damage?2:12);i++)@autoreleasepool{
+    for(int i=-1;i<(stale||split||again||freeze||damage||early||missing?2:12);i++)@autoreleasepool{
         unsigned token=unsigned(31+i*11);
         if(!stale||i<0)paintID=token;
         triggerAt=CACurrentMediaTime();stampFrame=true;shownAt=0;
@@ -160,6 +167,14 @@ static int visible(){
         centerX=NSMidX(shape);topEdge=NSMaxY(shape);
         resizeDeck(0);panel.ignoresMouseEvents=YES;
         casing.hidden=split&&i>=0;
+        if(early&&i>=0){
+            [panel removeChildWindow:underlay];
+            [underlay orderFrontRegardless];
+            pump(.08);
+            [underlay orderOut:nil];
+            [panel addChildWindow:underlay ordered:NSWindowBelow];
+        }
+        if(missing&&i>=0)underlay.contentView.layer.opacity=0;
         [panel orderFrontRegardless];
         unsigned first=submissions+1;
         frozenAt=freeze&&i>=0?first:0;
@@ -206,6 +221,7 @@ static int visible(){
     if(!wait())return 7;
     dispatch_sync(streamQ,^{});
     [stage orderOut:nil];
+    printf("shade=%u missed=%u orphan=%u\n",foundShade,missShade,orphan);
     printf("observations=%zu\n",observed.size());
     unsigned missed=0,late=0,partial=0,splitTrials=0,returns=0;
     unsigned undecodable=0,stalled=0,matched=0,initial=0,zero=0;
@@ -275,6 +291,9 @@ static int visible(){
     if(missed)return 8;
     if(returns)return partial||late?20:18;
     if(partial)return late?20:17;
-    return late?9:0;
+    if(late)return 9;
+    if(orphan)return 25;
+    if(missShade||!foundShade)return 26;
+    return early||missing?20:0;
 }
 int main(){@autoreleasepool{return visible();}}

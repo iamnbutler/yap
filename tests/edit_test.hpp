@@ -72,6 +72,43 @@ static int revisionCheck(){
         }
         engine.abort();hide();
     }
+    struct LastWord {const char *draft,*selection,*literal,*next,*expected;};
+    LastWord lastWords[]={
+        {"Please use the blue","blue","orange","Please use the black, not the blue.","Please use the orange, not the blue."},
+        {"Use the red","red","green","Use the new red button.","Use the new green button."},
+        {"Please check the lig","lig","shade","Please check the lighting in the room.","Please check the shade in the room."},
+        {"Actually I","I","we","Actually, I need more time.","Actually, we need more time."},
+        {"Is it blue","blue","orange","Is it black?","Is it orange?"},
+        {"Is it blue","blue","orange!","Is it black?","Is it orange!"},
+        {"Could you call","call","text","Could you call.","Could you text."},
+        {"Delete","Delete","Edit","Please don't delete the folder.","Please don't Edit the folder."},
+        {"Use WebKit","Web","App","Use WebView for the demo.","Use AppView for the demo."},
+        {"Use WebKit","WebKit","AppKit","Use WebView for the demo.","Use AppKit for the demo."},
+        {"Try 🧭 the first","first","last","Try 🧭 the next, not the first.","Try 🧭 the last, not the first."},
+        {"We should","should","must","We shouldn’t.","We must not."},
+        {"We can","can","will","We can't keep going.","We will not keep going."},
+        {"We can","can","must not","We can't keep going.","We must not keep going."},
+        {"Use that code","code","word","Use that Code form, not code.","Use that word form, not code."}
+    };
+    for(auto row:lastWords)@autoreleasepool{
+        if(!engine.start(16000)||s.voice(0)!=0)return 184;
+        auto t=s.gate.token;
+        mode=Rec;manual=false;
+        if(!s.hear(t,0,"",row.draft,false))return 185;
+        syncEditor();
+        auto span=[writer.string rangeOfString:@(row.selection) options:NSBackwardsSearch];
+        if(span.location==NSNotFound)return 186;
+        writer.selectedRange=span;
+        [writer insertText:@(row.literal) replacementRange:NSMakeRange(NSNotFound,0)];
+        if(s.edits.size()!=1||s.edits[0].literal!=row.literal)return 187;
+        if(!s.hear(t,0,"",row.next,false))return 188;
+        syncEditor();
+        if(![writer.string isEqual:@(row.expected)]||s.output(false)!=row.expected)return 189;
+        if(s.closeVoice()!=0||!s.apply(Seal,t)||!s.hear(t,0,row.next,"",true)||
+           s.output()!=row.expected||!s.issue()||s.issue())return 190;
+        hide();
+    }
+    printf("%zu editor replacements preserved the rest of the sentence\n",std::size(lastWords));
     printf("%d authored revisions plus insertion, marked commit, marked cancel and mismatched notification passed\n",tests);
     return tests==144?0:134;
 }

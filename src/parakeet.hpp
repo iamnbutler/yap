@@ -36,6 +36,10 @@ static Array zeros(){
     [z getMutableBytesWithHandler:^(void *raw,NSInteger n,NSArray *){memset(raw,0,n);}];
     return z;
 }
+struct LogMel {
+    unsigned hop=0;
+    float levels[128];
+};
 struct Spectra {
     struct Band{
         float weights[32]{};
@@ -67,7 +71,7 @@ struct Spectra {
     }
     ~Spectra(){if(fft)vDSP_DFT_DestroySetup(fft);}
     std::vector<float> features,filtered;
-    bool compute(std::span<const float> pcm,int pitch,Array mel){
+    bool compute(std::span<const float> pcm,int pitch,Array mel,std::span<LogMel> cache={},unsigned first=0){
         int n=int(pcm.size()),frames=n/160;
         if(!fft||frames<2||frames>=pitch||!shaped(mel,@[@1,@128,@(pitch)]))return false;
         features.resize(128*pitch);
@@ -79,6 +83,12 @@ struct Spectra {
         filtered[200+n]=pre*pcm[n-1];
         float frame[512]{},zero[512]{},re[512],im[512],power[257];
         for(int f=0;f<frames;f++){
+            auto key=cache.size()==yap::spectrumRows?yap::spectrumHop(first,frames,f):0;
+            auto row=key?&cache[key%yap::spectrumRows]:nullptr;
+            if(row&&row->hop==key){
+                for(int i=0;i<128;++i)features[i*pitch+f]=row->levels[i];
+                continue;
+            }
             vDSP_vmul(filtered.data()+160*f,1,hann,1,frame+56,1,400);
             vDSP_DFT_Execute(fft,frame,zero,re,im);
             for(int j=0;j<257;j++)power[j]=re[j]*re[j]+im[j]*im[j];
@@ -87,7 +97,9 @@ struct Spectra {
                 float s=0;
                 for(int k=0;k<b.n;k++)s+=power[b.start+k]*b.weights[k];
                 features[i*pitch+f]=logf(s+0x1p-24f);
+                if(row)row->levels[i]=features[i*pitch+f];
             }
+            if(row)row->hop=key;
         }
         for(int i=0;i<128;i++){
             float* row=features.data()+i*pitch;
@@ -161,7 +173,26 @@ struct Models {
         std::fill(latent.begin(),latent.end(),0);
         mel=slice=nil;
     }
-    bool advance(Prediction& p,int symbol){
+    struct Records {
+        struct Entry{
+            Array h=nil,c=nil,hidden=nil,carry=nil,value=nil;
+            unsigned what=1025;
+        };
+        Entry rows[8];
+    };
+    bool advance(Prediction& p,int symbol,Records& past){
+        if(symbol<0||symbol>1024||p.symbols<0)return false;
+        auto &e=past.rows[yap::predictorIndex(p.symbols,symbol)];
+        if(yap::predictorHit(e.what,symbol,e.h==p.h,e.c==p.c)){
+            p.h=e.hidden;p.c=e.carry;p.next=e.value;
+            return true;
+        }
+        auto previousH=p.h,previousC=p.c;
+        if(!direct(p,symbol))return false;
+        e={previousH,previousC,p.h,p.c,p.next,unsigned(symbol)};
+        return true;
+    }
+    bool direct(Prediction& p,int symbol){
         auto target=scalar(symbol,true),length=scalar(1);
         if(!p.h)p.h=zeros();
         if(!p.c)p.c=zeros();
@@ -172,9 +203,9 @@ struct Models {
     }
     Array mel=nil,slice=nil;
     std::vector<float> latent;
-    int encode(std::span<const float> pcm){
+    int encode(std::span<const float> pcm,std::span<LogMel> cache={},unsigned first=0){
         if(!mel)mel=tensor(@[@1,@128,@(pitch)]);
-        if(!spectral->compute(pcm,pitch,mel))return -1;
+        if(!spectral->compute(pcm,pitch,mel,cache,first))return -1;
         auto count=scalar(int(pcm.size()/160));
         if(!count)return -1;
         auto output=predict(encoder,@{@"mel":mel,@"mel_length":count});
@@ -196,9 +227,9 @@ struct Models {
         }];
         return ok?n:-1;
     }
-    bool decode(Prediction& p,int begin,int end){
+    bool decode(Prediction& p,int begin,int end,Records& past){
         if(begin<0||end<begin||end*1024>int(latent.size()))return false;
-        if(!p.next&&!advance(p,1024))return false;
+        if(!p.next&&!advance(p,1024,past))return false;
         if(!slice)slice=tensor(@[@1,@1024,@1]);
         if(!slice)return false;
         for(int t=begin;t<end;++t)@autoreleasepool{
@@ -215,7 +246,7 @@ struct Models {
                 if(!token)return false;
                 int next=[token[0] intValue];
                 if(next==1024)break;
-                if(next<0||next>=1024||!advance(p,next))return false;
+                if(next<0||next>=1024||!advance(p,next,past))return false;
                 auto score=get(o,@"token_prob");
                 p.confidence+=[score[0] floatValue];
                 ++p.symbols;
@@ -227,8 +258,10 @@ struct Models {
 };
 struct Stream {
     Models& models;
+    std::vector<LogMel> cache;
     std::vector<float> pcm;
     Models::Prediction state;
+    Models::Records past;
     int base=0,consumed=0,decoded=0;
     string prior;
     int nextPreview=0;
@@ -267,9 +300,9 @@ struct Stream {
         auto range=yap::decodeWindow(0,0,unsigned(n),false,false);
         if(!range.valid)return;
         Models::Prediction next;
-        if(!models.decode(next,0,range.stop))return;
+        if(!models.decode(next,0,range.stop,past))return;
         auto candidate=next;
-        if(!models.decode(candidate,range.stop,n))return;
+        if(!models.decode(candidate,range.stop,n,past))return;
         Intro shifted(candidate.words);
         if(!yap::useLead(!primary.head.empty(),!early.head.empty(),primary.head!=early.head,
             shifted.head==early.head,!shifted.after.empty(),shifted.after==primary.head,shifted.after==primary.after,
@@ -282,11 +315,12 @@ struct Stream {
         auto area=yap::clips(base,unsigned(pcm.size()),end);
         if(!area.valid)return false;
         auto clip=std::span<const float>(pcm).subspan(area.offset,area.length);
-        int n=models.encode(clip);
+        if(cache.empty()&&yap::openSpectra(consumed,end,final))cache.resize(yap::spectrumRows);
+        int n=models.encode(clip,cache,area.first);
         auto range=yap::decodeWindow(area.first,decoded,unsigned(n),final,early);
         if(!range.valid)return false;
         if(!early){
-            if(!models.decode(state,range.start,range.stop))return false;
+            if(!models.decode(state,range.start,range.stop,past))return false;
             decoded=range.next;consumed=end;
             if(area.offset){
                 pcm.erase(pcm.begin(),pcm.begin()+area.offset);
@@ -298,7 +332,7 @@ struct Stream {
         size_t k=0;
         bool aligned=preview.starts_with(state.words);
         if(!final){
-            if(!models.decode(trial,early?range.start:range.stop,n))return false;
+            if(!models.decode(trial,early?range.start:range.stop,n,past))return false;
             if(yap::tryLead(base,unsigned(pcm.size()),end,final,early)){
                 opening(trial,preview,end,n);
                 aligned=preview.starts_with(state.words);

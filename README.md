@@ -51,7 +51,7 @@ In an unedited take, Yap can restore missing spaces between two known products. 
 
 If Parakeet returns an uncertain C and the local recognizers have evidence of plus signs, Yap can check Apple’s final transcript until 96 ms after you stop speaking. It restores C++ only with both signs and matching nearby words. This check is limited to one unedited speech segment. It uses no network. The “Yap ready” time includes this check.
 
-Yap keeps repetitions, filler words and spacing inside quoted speech when the recognizer supplies quote marks or backticks. You can also type an exact phrase or replace selected words during a recording.
+Yap keeps repetitions, filler words and spacing inside quoted speech when the recognizer supplies quote marks or backticks. You can type an exact phrase or replace selected words during a recording. Selecting a full word can also replace the rest of that word when the recognizer finishes it. Selecting just a few letters leaves the others open to correction. If the recognizer rewrites a whole sentence, check the result before sending it.
 
 **Last Take Timings** separates Option down, the microphone request, the [system timestamp on the first audio buffer](https://developer.apple.com/documentation/avfaudio/avaudiosinknodereceiverblock), and when Yap reads that buffer. Voice Check reports both delays from Option down with sample counts. Unavailable measurements are omitted from medians. The first [Metal timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) is the earliest nonzero presentation time reported to Yap. The opening frame can already be in the window when Metal first supplies a time for a later frame. The handoff time measures when Yap sends text. Only the destination can observe when that text appears.
 
@@ -70,7 +70,7 @@ The offline checks use Python 3 and CBMC. The native speech suite also needs ffm
 make check           # sanitized C++ tests and offline installer checks
 make verify          # CBMC on the decision functions, including fault controls
 make test            # both checks, simulated delivery, editor, speech replay and renders
-make visible         # self-only window captures, draw IDs, dismissal and five faults
+make visible         # self-only window captures, draw IDs, dismissal and seven faults
 make native-check    # local Parakeet replays with the optional model installed
 YAP_NATIVE_TEST=1 YAP_LONG_PACING=1 make pacing  # 60 seconds of generated speech and animation
 ```

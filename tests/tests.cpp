@@ -756,7 +756,66 @@ static void quietReturn(){
     }
     puts("Post-edit quiet speech, partial bins, two edits, first word and keyboard impulses passed");
 }
+static void revisedWords(){
+    unsigned checks=0;
+    auto check=[&](string before,string selected,string replacement,string later,string expected){
+        for(bool final:{false,true}){
+            Session s;
+            assert(s.start()&&s.voice(0)==0);
+            auto t=s.gate.token;
+            assert(s.hear(t,0,"",before,false));
+            auto pos=before.rfind(selected);
+            assert(pos!=before.npos&&s.output(false)==before);
+            assert(s.replace(t,pos,pos+selected.size(),replacement));
+            assert(s.output(false)==before.substr(0,pos)+replacement+before.substr(pos+selected.size()));
+            if(final)assert(s.closeVoice()==0&&s.apply(Seal,t));
+            assert(s.hear(t,0,final?later:"",final?"":later,final));
+            assert(s.output(final)==expected);
+            ++checks;
+        }
+    };
+    for(string head:{"Please use the ","Bring 🧭 the ","Open the ","Can we try the "}){
+        for(auto words:std::array<std::array<string,3>,5>{{
+            {"blue","black","orange"},{"week","month","year"},{"cat","car","bat"},{"east","west","north"},{"红","绿","黑"}}}){
+            auto [old,next,text]=words;
+            for(string tail:{".","?",", please."," before lunch."}){
+                check(head+old,old,text,head+next+tail,head+text+tail);
+                check(head+old,old,text,head+old+tail,head+text+tail);
+                check(head+old,old,text,head+"new "+old+tail,head+"new "+text+tail);
+                check(head+old,old,text,head+"very last "+old+tail,head+"very last "+text+tail);
+            }
+            for(string sep:{" not the "," instead of "," next to the "," and "," or ",", not the "," before the "}){
+                auto tail=sep+old+".";
+                check(head+old,old,text,head+next+tail,head+text+tail);
+            }
+            check(head+old,old,text+"!",head+next+"?",head+text+"!");
+        }
+    }
+    for(string head:{"We ","Maybe we ","I believe they "}){
+        for(auto [word,negative]:std::array<std::pair<string,string>,7>{{
+            {"will","won't"},{"can","cannot"},{"can","can’t"},{"do","don't"},{"would","wouldn’t"},{"should","shouldn't"},{"could","couldn’t"}}}){
+            for(string mark:{".","!","?"}){
+                check(head+word,word,"must"+mark,head+negative+".",head+"must not"+mark);
+                check(head+word,word,"must not"+mark,head+negative+"?",head+"must not"+mark);
+            }
+            for(string ending:{"."," move the files."}){
+                check(head+word,word,"must",head+negative+ending,head+"must not"+ending);
+                check(head+word,word,"may not",head+negative+ending,head+"may not"+ending);
+                check(head+word,word,"won’t",head+negative+ending,head+"won’t"+ending);
+            }
+        }
+    }
+    check("No, take the side ent","ent","exit","No, take the side entrance.","No, take the side exit.");
+    check("Try the gain","ain","rid","Try the gains again.","Try the grids again.");
+    check("I meant the coroner","coroner","table","I meant the corner on the other side.","I meant the table on the other side.");
+    check("Actually I","I","we","Actually, I think we can.","Actually, we think we can.");
+    check("Open folder","folder","file","Open my source folder first.","Open my source file first.");
+    check("Start","Start","Pause","Do not start recording.","Do not Pause recording.");
+    check("The first call uses core","uses","needs","The first call uses Core Audio.","The first call needs Core Audio.");
+    printf("%u whole and partial word changes across later recognizer revisions passed\n",checks);
+}
 int main(){
+    revisedWords();
     for(unsigned mask=0;mask<128;++mask){
         bool expect=(mask&31)==31&&(mask&96);
         for(unsigned a:{0u,6u,7u,14u,81u,82u,~0u})for(unsigned b:{0u,10u,11u,18u,19u,85u,86u,~0u})

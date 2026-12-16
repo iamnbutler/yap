@@ -22,6 +22,20 @@ inline AudioWindow clips(unsigned base,unsigned stored,unsigned end){
     AudioWindow valid={pos-base,end-pos,first,true};return valid;
 }
 constexpr unsigned openingSamples=14u*1280, leadSamples=4u*1280;
+inline bool predictorHit(unsigned saved,unsigned symbol,bool sameH,bool sameC){
+    return saved==symbol&&symbol<=1024&&sameH&&sameC;
+}
+inline unsigned predictorIndex(unsigned emitted,unsigned symbol){
+    return ((emitted&7u)+unsigned(symbol!=1024))&7u;
+}
+constexpr unsigned spectrumRows=672;
+inline bool openSpectra(unsigned accepted,unsigned until,bool final){
+    return !final&&accepted>=openingSamples&&until>accepted;
+}
+inline unsigned spectrumHop(unsigned first,unsigned frames,unsigned index){
+    if(first>8000||frames>spectrumRows||frames<4||index<2||index>=frames-1)return 0;
+    return first*8+index;
+}
 inline bool tryLead(unsigned base,unsigned stored,unsigned end,bool final,bool early){
     return !base && !final && !early && end==openingSamples && stored>=end && stored<=openingSamples+16000;
 }

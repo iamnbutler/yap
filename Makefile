@@ -147,6 +147,8 @@ visible: app build/display-test
 	@status=0; YAP_STALE_FRAME=1 build/display-test || status=$$?; test $$status = 9 && echo "Rejected stale opening"
 	@status=0; YAP_TEST_FREEZE=1 build/display-test || status=$$?; test $$status = 22 && echo "Rejected frozen draw"
 	@status=0; YAP_TEST_DAMAGE=1 build/display-test || status=$$?; test $$status = 23 && echo "Detected unreadable draw"
+	@status=0; YAP_TEST_UNDER_PREFIX=1 build/display-test || status=$$?; test $$status = 25 && echo "Rejected early shadow"
+	@status=0; YAP_TEST_UNDER_MISS=1 build/display-test || status=$$?; test $$status = 26 && echo "Rejected missing shadow"
 
 parakeet: tools/parakeet.json tools/parakeet.py
 	$(PYTHON) -B tools/parakeet.py

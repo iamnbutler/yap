@@ -107,8 +107,69 @@ struct Revision {
     string before;
     size_t lo,hi;
     string literal;
+    static bool contracted(string_view old,string_view current){
+        if(current=="cannot"||current=="can't"||current=="can’t")return old=="can";
+        if(current=="won't"||current=="won’t")return old=="will";
+        if(current=="shan't"||current=="shan’t")return old=="shall";
+        if(!current.starts_with(old))return false;
+        auto end=current.substr(old.size());
+        return end=="n't"||end=="n’t";
+    }
+    static auto editWords(string_view s){
+        auto v=symbolWords(s);
+        size_t n=0;
+        for(size_t i=0;i<v.size();++i){
+            auto& it=v[i];
+            if(it.key.ends_with('n')&&i+1<v.size()&&v[i+1].key=="t"&&it.end+1==v[i+1].start&&s[it.end]=='\''){
+                it.end=v[i+1].end;
+                it.key+="'t";++i;
+            }
+            if(&v[n]!=&it)v[n]=std::move(it);
+            ++n;
+        }
+        v.resize(n);
+        return v;
+    }
     std::pair<size_t,size_t> range(string_view now) const {
-        if(now==before||now.starts_with(before))return {lo,hi};
+        if(now==before)return {lo,hi};
+        bool grows=now.starts_with(before);
+        bool last=hi==before.size();
+        if(grows&&(!last||in(now[hi]," \t\r\n.,?!:;)]}\"")))return {lo,hi};
+        if(lo<hi&&(!lo||space(before[lo-1]))&&(last||space(before[hi])||in(before[hi],".?!,:;"))&&
+           string_view(before).substr(lo,hi-lo).find_first_of(" \r\n\t")==string::npos){
+            auto a=editWords(before);
+            auto i=std::lower_bound(a.begin(),a.end(),lo,[](auto& x,size_t pos){return x.start<pos;});
+            if(i!=a.end()&&i->start==lo&&i->end==hi){
+                auto b=editWords(now);
+                size_t n=i-a.begin();
+                if(n<b.size()){
+                    auto target=[&](size_t k){return std::pair{b[k].start,b[k].end};};
+                    bool equal=a[n].key==b[n].key;
+                    bool same=std::equal(a.begin(),i,b.begin(),[](auto &x,auto &y){return x.key==y.key;});
+                    bool anchors=n&&(a[n-1].key==b[n-1].key||a[0].key==b[0].key);
+                    unsigned scan=editHorizon(n,b.size(),last,same,equal||contracted(i->key,b[n].key),anchors);
+                    if(scan==1)return target(n);
+                    if(scan>1){
+                        auto split=[](string_view v){
+                            for(auto sep:{"or","and","but","nor","instead","rather","vs","versus","by","than","with","without","beside","before","after","between","except","to","for","from","in","when","then","that","as","near"})if(v==sep)return true;
+                            return false;
+                        };
+                        size_t pos=n;
+                        for(size_t j=n;j+1<n+scan;++j){
+                            auto sep=now.substr(b[j].end,b[j+1].start-b[j].end);
+                            if(sep!=" "||split(b[j].key))break;
+                            if(guarded(b[j].key)&&!guarded(i->key)){
+                                if(j>n&&b[j-1].key!="do"&&b[j-1].key!="please")break;
+                                pos=j+1;
+                            }
+                            if(b[j+1].key==i->key)return target(j+1);
+                        }
+                        return target(pos);
+                    }
+                }
+            }
+        }
+        if(grows)return {lo,hi};
         auto limit=std::min(before.size(),now.size());
         size_t prefix=0,suffix=0;
         while(prefix<limit && before[prefix]==now[prefix])++prefix;
@@ -150,6 +211,22 @@ struct Revision {
     void apply(std::vector<Piece>& p)const {
         string now;for(const auto& v:p)now+=v.text;
         auto [a,b]=range(now);
+        size_t negate=0;
+        if(hi==before.size()&&lo<hi&&!literal.empty()&&(!lo||space(before[lo-1]))){
+            auto old=string_view(before).substr(lo,hi-lo),word=string_view(now).substr(a,b-a);
+            if(word.size()>1&&(word.ends_with("'t")||word.ends_with("’t")||word.ends_with("not"))){
+                auto x=string(old),y=string(word);
+                for(auto &c:x)c=lower(c);
+                for(auto &c:y)c=lower(c);
+                if(contracted(x,y)){
+                    auto typed=editWords(literal);
+                    if(!typed.empty()&&std::none_of(typed.begin(),typed.end(),[](auto &w){return guarded(w.key);})){
+                        negate=literal.find_last_not_of(".!?,:; \t\r\n")+1;
+                    }
+                }
+            }
+            if(b+1==now.size()&&in(literal.back(),".!?")&&in(now[b],".!?"))++b;
+        }
         if(!lo && hi==before.size() && literal.empty() && !before.empty()){
             while(b<now.size() && (in(now[b],".,!?")||space(now[b])))++b;
         }
@@ -163,7 +240,11 @@ struct Revision {
             }
         };
         copy(0,a);
-        if(!literal.empty())next.push_back({literal,true,false});
+        if(negate){
+            next.push_back({literal.substr(0,negate),true,false});
+            next.push_back({" not"});
+        }
+        if(negate<literal.size())next.push_back({literal.substr(negate),true,false});
         copy(b,now.size());
         p.swap(next);
     }
