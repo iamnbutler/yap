@@ -60,6 +60,11 @@ static int voiceCheckTests(NSString* audio=nil){
         NSMutableArray *v1=[NSJSONSerialization JSONObjectWithData:[data dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingMutableContainers error:nil];
         auto reencode=[&](){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:v1 options:0 error:nil] encoding:NSUTF8StringEncoding];};
         if(copy.rows[0].sample.onset!=118||copy.rows[0].sample.drain!=309)return 225;
+        if(copy.rows[0].sample.entry!=voice::Unknown||![readings::report(copy) containsString:@"Unclear 1/1"])return 239;
+        v1[0]=@3;
+        for(NSMutableArray *r in v1[2])[r removeLastObject];
+        if(!readings::decode(reencode(),copy)||copy.rows[0].sample.entry||copy.rows[0].sample.drain!=309||
+            [readings::report(copy) containsString:@"strong sound"])return 240;
         v1[0]=@2;
         for(NSMutableArray *r in v1[2])[r removeObjectsInRange:NSMakeRange(20,2)];
         if(!readings::decode(reencode(),copy)||!copy.rows[0].sample.build||copy.rows[0].sample.onset||
@@ -72,6 +77,12 @@ static int voiceCheckTests(NSString* audio=nil){
         v1[0]=@2;
         if(readings::decode(reencode(),copy))return 202;
         auto missing=form->study;
+        auto &band=missing.rows[0].sample;
+        band.entry=4;
+        if(readings::decode(readings::encode(missing),copy))return 241;
+        band.entry=voice::Early;
+        if(readings::decode(readings::encode(missing),copy))return 242;
+        missing=form->study;
         missing.rows[0].sample.onset=310;
         if(readings::decode(readings::encode(missing),copy))return 227;
         missing.rows[0].sample.onset=0;
@@ -141,6 +152,8 @@ static int voiceCheckTests(NSString* audio=nil){
             auto a=recorded.rows[0].sample;
             printf("Voice pair version=%u model=%u dBFS=%d duration_ms=%u first_ms=%d stop_ms=%d apple_errors=%d apple_ms=%d\n",a.build,a.source,a.level?1-int(a.level):0,a.audio,a.first?int(a.first)-1:-1,a.finish?int(a.finish)-1:-1,a.apple?int(a.apple)-1:-1,a.elapsed?int(a.elapsed)-1:-1);
             if(!a.build||a.source!=2||!a.level||!a.audio||!a.first||!a.finish||!a.apple||!a.elapsed||a.cloud)return 209;
+            if(!a.entry||a.entry>voice::Unknown)return 243;
+            printf("Practice opening category %u\n",a.entry);
             auto original=readings::encode(recorded);
             yap_result(readToken,0,"a later repeat","",1);pump(.02);
             if(![terms::read(file) isEqual:original]||!safe())return 210;
@@ -179,11 +192,19 @@ static int voiceCheckTests(NSString* audio=nil){
         for(unsigned j=0;j<50;j++){
             auto phrase=voice::list[j];
             form->study.rows[j]={voice::State::Read,voice::score(phrase,phrase.text,phrase.text,phrase.text),
-                {23,2,0,3000,58,468,32,1u+(j%6==2),79,122,184}};
+                {24,2,0,3000,58,468,32,1u+(j%6==2),79,122,184,j<8?1u:j<48?2u:3u}};
         }
         [form results:nil];
         if(form->study.total().reads!=50||!capture(@"voice-totals")||
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 195;
+        if(![form.metrics.stringValue containsString:@"First 40 ms 0/8     Later 0/40     Unclear 0/2"])return 244;
+        auto changed=form->study;
+        changed.rows[0].score.first=1;
+        changed.rows[44].score.first=1;
+        changed.rows[49].score.first=1;
+        if(![readings::report(changed) containsString:@"First 40 ms 1/8     Later 1/40     Unclear 1/2"])return 245;
+        changed.label(44,true);
+        if(![readings::report(changed) containsString:@"Later 0/39"])return 246;
         [form compareResults:nil];
         if(!capture(@"voice-comparison")||![form.metrics.stringValue containsString:@"All pairs"]||
            ![form.metrics.stringValue containsString:@"audio 121 ms (50)"]||![form.metrics.stringValue containsString:@"read 183 ms (50)"]||

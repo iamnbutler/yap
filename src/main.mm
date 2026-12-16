@@ -6,6 +6,7 @@
 #include <memory>
 #include "speech.h"
 #include "engine.hpp"
+#include "voice.hpp"
 #include "cursor.hpp"
 #include "option.hpp"
 #include "local.hpp"
@@ -21,6 +22,7 @@ struct Timings {
     double start=0,order=0,display=0,mic=0,text=0,network=0,stop=0,hidden=0,final=0,handed=0;
     bool parakeet=false;
     double energy=0;
+    unsigned entry=0;
     double key=0,release=0,requested=0,render=0;
     static double event(double stamp,double action){
         return stamp>0&&action>=stamp&&action-stamp<=4.?stamp:0;
@@ -427,6 +429,9 @@ static void configureSurface(){
     if(display)display.preferredFrameRateRange=CAFrameRateRangeMake(hz,hz,hz);
 }
 static void trackFrame(id<CAMetalDrawable> d){
+#ifdef YAP_OBSERVE_DRAWABLE
+    YAP_OBSERVE_DRAWABLE(d);
+#endif
     if(stampFrame){
         auto epoch=frameEpoch.load();
         [d addPresentedHandler:^(id<MTLDrawable> dr){
@@ -954,7 +959,8 @@ static void receivePCM(Token t,std::span<const float> pcm,const Ingress<>* input
         takeClock.input(input?input->requested:0,host?[AVAudioTime secondsForHostTime:host]:0,lastAudio);
     }
     if(t&&practice==t)for(float q:pcm)takeClock.energy+=double(q)*q;
-    if(engine.feed(pcm) && live()){resetEditorOnSpeech();paint();}
+    bool resumed=t&&practice==t?voice::readOpening(engine.tape,pcm,takeClock.entry,[](auto x){return engine.feed(x);}):engine.feed(pcm);
+    if(resumed&&live()){resetEditorOnSpeech();paint();}
     if(display)signal(engine.tape,lastAudio);
     static int shown=-1;
     int tick=int(engine.tape.seconds()*10);
@@ -1048,7 +1054,7 @@ static NSMenu *timingMenu(const Timings& sample){
     };
     line(@"Option down → start",sample.start,sample.key);
     line(@"Start → show request",sample.order,sample.start);
-    line(@"Start → first Metal frame",sample.display,sample.start);
+    line(@"Start → first Metal timestamp",sample.display,sample.start);
     line(@"Option down → mic request",sample.requested,sample.key);
     if(sample.key){
         line(@"Option down → audio timestamp",sample.render,sample.key);
@@ -1486,8 +1492,10 @@ static int wireCheck(){
     if(other(&at,441,&list)||!stopAudio(true))return 235;
     if(std::abs(takeClock.render-takeClock.key-.126)>.000001||takeClock.mic<command||takeClock.render>=command||
         takeClock.requested!=takeClock.key+.065||engine.tape.frames!=882)return 236;
+    takeClock.display=command+.054;
     NSArray *names=[timingMenu(takeClock).itemArray valueForKey:@"title"];
     if(![names containsObject:@"Option down → audio timestamp   126.0 ms"]||
+       ![names containsObject:@"Start → first Metal timestamp   54.0 ms"]||
        ![names containsObject:@"Option down → start   300.0 ms"])return 237;
     discardTake();
     if(takeClock.token||takeClock.render||takeClock.requested||takeClock.key||takeClock.release)return 238;

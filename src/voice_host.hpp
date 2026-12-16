@@ -8,9 +8,9 @@ static NSString *encode(const voice::Study &s){
         auto v=r.score;auto measure=r.sample;
         [a addObject:@[@(unsigned(r.state)),@(v.reads),@(v.words),@(v.base),@(v.local),@(v.delivered),
             @(v.first),@(v.tail),@(v.exact),@(v.terms),@(v.named),
-            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed),@(measure.onset),@(measure.drain)]];
+            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed),@(measure.onset),@(measure.drain),@(measure.entry)]];
     }
-    auto b=[NSJSONSerialization dataWithJSONObject:@[@3,@(s.page),a] options:0 error:nil];
+    auto b=[NSJSONSerialization dataWithJSONObject:@[@4,@(s.page),a] options:0 error:nil];
     return [[NSString alloc]initWithData:b encoding:NSUTF8StringEncoding];
 }
 static bool decode(NSString *text,voice::Study &s){
@@ -21,7 +21,7 @@ static bool decode(NSString *text,voice::Study &s){
     NSArray *top=parsed;
     auto number=[](id x){return [x isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)x)!=CFBooleanGetTypeID();};
     if(!number(top[0])||!number(top[1]))return false;
-    unsigned width=[top[0] isEqual:@3]?22:[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
+    unsigned width=[top[0] isEqual:@4]?23:[top[0] isEqual:@3]?22:[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
     if(!width||![top[2] isKindOfClass:NSArray.class]||[top[2] count]!=50)return false;
     voice::Study next;
     next.page=[top[1] unsignedIntValue];if(next.page>=50||[top[1] doubleValue]!=next.page)return false;
@@ -29,7 +29,7 @@ static bool decode(NSString *text,voice::Study &s){
     for(unsigned k=0;k<50;k++){
         NSArray *r=rows[k];
         if(![r isKindOfClass:NSArray.class]||r.count!=width)return false;
-        unsigned a[22]{};
+        unsigned a[23]{};
         for(unsigned j=0;j<width;j++){
             if(!number(r[j])||[r[j] integerValue]<0||[r[j] doubleValue]>1000000||[r[j] doubleValue]!=[r[j] unsignedIntValue])return false;
             a[j]=[r[j] unsignedIntValue];
@@ -39,7 +39,7 @@ static bool decode(NSString *text,voice::Study &s){
         if(a[1]&&(a[2]!=voice::tokens(voice::list[k].text).size()||a[9]!=!voice::list[k].term.empty()))return false;
         if(!a[1]&&std::any_of(a+2,a+11,[](auto v){return v!=0;}))return false;
         next.rows[k]={static_cast<voice::State>(a[0]),{a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]},
-            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19],a[20],a[21]}};
+            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19],a[20],a[21],a[22]}};
         if(!next.rows[k].sample.valid(a[1]))return false;
     }
     s=next;return true;
@@ -54,6 +54,17 @@ static NSString* report(const voice::Study& s){
     for(int i=0;i<5;i++)[out appendFormat:@"%@\n",row(ns(string(voice::groups[i])),s.total(i))];
     [out appendFormat:@"\n%@\n%@\n%@\n",row(@"All readings",all),row(@"Development",s.total(-1,0)),row(@"Held out",s.total(-1,1))];
     if(all.reads)[out appendFormat:@"\nFirst word misses %u    Last word misses %u\nExact sentences %u/%u    Exact names %u/%u",all.first,all.tail,all.exact,all.reads,all.named,all.terms];
+    unsigned count[4]{},missed[4]{};
+    for(unsigned i=0;i<s.rows.size();++i)if(s.measured(i)){
+        const auto &r=s.rows[i];auto v=r.sample.entry;
+        if(v>=voice::Early&&v<=voice::Unknown){++count[v];missed[v]+=r.score.first;}
+    }
+    if(count[1]||count[2]||count[3]){
+        auto part=[&](unsigned i){
+            return count[i]?[NSString stringWithFormat:@"%u/%u",missed[i],count[i]]:@"—";
+        };
+        [out appendFormat:@"\n\nFirst word misses by first strong sound\nFirst 40 ms %@     Later %@     Unclear %@",part(1),part(2),part(3)];
+    }
     return out;
 }
 static NSString *paired(const voice::Study& s){
@@ -188,6 +199,8 @@ static void sampled(voice::Readout& row,const Session& s,const string& result){
     m.audio=unsigned(std::clamp(lround(engine.tape.seconds()*1000.),0l,1000000l));
     if(engine.tape.frames&&takeClock.energy>0&&std::isfinite(takeClock.energy))
         m.level=1+unsigned(std::clamp(lround(-10*std::log10(takeClock.energy/engine.tape.frames)),0l,120l));
+    if(takeClock.token==s.gate.token&&practice==s.gate.token)
+        m.entry=m.level&&m.audio>=300?(takeClock.entry?takeClock.entry:unsigned(voice::opening(engine.tape))):unsigned(voice::Unknown);
     if(takeClock.mic>0&&takeClock.text>0)m.first=milliseconds(takeClock.text-takeClock.mic);
     if(takeClock.token==s.gate.token&&takeClock.key>0&&takeClock.mic>0){
         m.onset=milliseconds(takeClock.render-takeClock.key);
@@ -295,7 +308,7 @@ static void **sampleReading(Token t,int i,const string& words,int status){
     if(summary){
         self.metrics.stringValue=comparison?readings::paired(study):readings::report(study);
         self.compare.title=comparison?@"Word Errors":@"Compare";
-        self.privacy.stringValue=comparison?@"Word errors on the same audio from Apple’s fast recognizer and Parakeet. Final includes corrections. Times and level are medians.":@"Raw, Terms and Final count word errors on the same take. WER is the final word error rate. Rephrased, edited and skipped lines are excluded.";
+        self.privacy.stringValue=comparison?@"Word errors on the same audio from Apple’s fast recognizer and Parakeet. Final includes corrections. Times and level are medians.":@"WER is the final word error rate. Edited, skipped and rephrased lines are excluded. Noise can count as strong sound.";
     }else{
         self.group.enabled=self.previous.enabled=self.next.enabled=!busy;
         self.previous.enabled=!busy&&i>0;

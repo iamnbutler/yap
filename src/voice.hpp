@@ -121,12 +121,44 @@ inline Score score(Prompt p,string_view before,string_view normalized,string_vie
         !p.term.empty(),exactTerm(actual,p.term)};
 }
 enum class State : unsigned { Empty,Read,Rephrased,Edited,Skipped };
+enum Signal : unsigned { Unknown=3,Early=1,Later=2 };
+constexpr unsigned openingBins=240;
+inline Signal opening(const Tape& tape){
+    if(tape.bins<30||tape.bins>Tape::capacity)return Unknown;
+    unsigned n=unsigned(std::min<uint64_t>(tape.bins,openingBins));
+    std::array<float,openingBins> x;
+    for(unsigned i=0;i<n;++i){
+        auto v=tape.bars[i].rms;
+        if(!std::isfinite(v)||v<0)return Unknown;
+        x[i]=v;
+    }
+    auto p=x.begin()+n/10,q=x.begin()+n*9/10;
+    std::nth_element(x.begin(),p,x.begin()+n);
+    std::nth_element(p+1,q,x.begin()+n);
+    if(*q<=.000001f||*q<=*p*3.f)return Unknown;
+    float threshold=std::max(*p*2.25f,*q*.20f);
+    auto strong=[&](unsigned i){return tape.bars[i].rms>threshold;};
+    for(unsigned i=0;i+2<n;i++)
+        if(strong(i)&&strong(i+1)&&strong(i+2))return i<4?Early:Later;
+    return Unknown;
+}
+template<class Feed>
+inline bool readOpening(const Tape& tape,std::span<const float> x,unsigned& entry,Feed feed){
+    auto horizon=uint64_t(tape.width)*openingBins;
+    if(entry||tape.frames>=horizon||horizon-tape.frames>x.size())return feed(x);
+    size_t n=horizon-tape.frames;
+    bool resumed=feed(x.first(n));
+    entry=opening(tape);
+    if(n==x.size())return resumed;
+    return feed(x.subspan(n))||resumed;
+}
 struct Sample {
-    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0,onset=0,drain=0;
+    unsigned build=0,source=0,cloud=0,audio=0,level=0,first=0,finish=0,apple=0,elapsed=0,onset=0,drain=0,entry=0;
     bool valid(bool read)const{
-        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed&&!onset&&!drain;
+        if(!build)return !source&&!cloud&&!audio&&!level&&!first&&!finish&&!apple&&!elapsed&&!onset&&!drain&&!entry;
         return read&&source<=2&&cloud<=3&&level<=121&&finish&&
-            bool(apple)==bool(elapsed)&&(!apple||source==2)&&onset<=drain;
+            bool(apple)==bool(elapsed)&&(!apple||source==2)&&onset<=drain&&
+            entry<=Unknown&&(!entry||entry==Unknown||(audio>=300&&level));
     }
 };
 struct Readout {

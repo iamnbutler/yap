@@ -1,10 +1,40 @@
 #include <atomic>
-static std::atomic<unsigned> paintID;
-static void identify(float *marks){
-    unsigned token=paintID;
-    for(int k=0;k<8;++k)for(int delta=-2;delta<=2;delta++)
-        marks[62+8*k+delta]=float((token>>k)&1);
+#import <Metal/Metal.h>
+struct Mark {
+    unsigned take;
+    std::atomic<double> time;
+};
+static Mark marks[4096];
+static std::atomic<unsigned> paintID,submissions;
+static thread_local unsigned drawing;
+static unsigned salt,frozenAt;
+static bool damage;
+static void tagDrawable(id<MTLDrawable> drawable){
+    unsigned n=++submissions;
+    if(n>=4096)abort();
+    marks[n].take=paintID;
+    drawing=n;
+    [drawable addPresentedHandler:^(id<MTLDrawable> d){marks[n].time=d.presentedTime;}];
 }
+static unsigned stampFor(unsigned frame){
+    unsigned c=frame;
+    for(int i=0;i<12;++i)c=(c<<1)^((c&2048)?0x180f:0);
+    return ((c^salt)<<12)|frame;
+}
+static unsigned decode(unsigned bits){
+    if(bits>>24)return 0;
+    unsigned r=((bits&4095)<<12)|((bits>>12)^salt);
+    for(unsigned i=24;i>12;--i)if((r>>(i-1))&1)r^=0x180fu<<(i-13);
+    return r?0:bits&4095;
+}
+static void identify(float *out){
+    unsigned token=stampFor(frozenAt?frozenAt:drawing);
+    if(damage&&drawing%5==3)token^=64;
+    for(int k=0;k<24;++k)for(int delta=-2;delta<=2;delta++)
+        out[23+7*k+delta]=float((token>>k)&1);
+    drawing=0;
+}
+#define YAP_OBSERVE_DRAWABLE tagDrawable
 #define YAP_SCOPE_STAMP identify
 #define main hostEntrypoint
 #include "main.mm"
@@ -49,10 +79,10 @@ static dispatch_queue_t streamQ;
         count+=lit;
     }
     unsigned stamp=0;
-    for(int k=0;k<8;++k){
-        auto q=pixel(int(2*(129.+(46.5+8*k)*276./175.)),187);
+    for(int k=0;k<24;++k){
+        auto q=pixel(int(2*(129.+(7.5+7*k)*276./175.)),187);
         if(q[2]>175&&q[1]>72&&q[1]<210&&q[0]<120)stamp|=1u<<k;
-        else if(q[2]>95||q[1]>95||q[0]>115)stamp|=256;
+        else if(q[2]>95||q[1]>95||q[0]>115)stamp|=1u<<24;
     }
     unsigned shell=0;
     for(int x:{129,936,48,970}){
@@ -109,12 +139,19 @@ static int visible(){
     if(!wait()||!ok)return 5;
     pump(.3);
     profile::Samples caseOn,recOn,waveOn,hidden,metal;
-    struct WindowTimes{double start,close,metal;};
+    struct WindowTimes{double start,close,metal;unsigned first,last;};
+    salt=arc4random_uniform(4094)+1;
+    for(unsigned n=1;n<4096;n++){
+        if(decode(stampFor(n))!=n)return 21;
+        for(int i=0;i<24;i++)if(decode(stampFor(n)^(1u<<i)))return 21;
+    }
+    bool freeze=getenv("YAP_TEST_FREEZE")!=nullptr;
+    damage=getenv("YAP_TEST_DAMAGE")!=nullptr;
     std::vector<WindowTimes> calls;
     bool stale=getenv("YAP_STALE_FRAME")!=nullptr;
     bool split=getenv("YAP_TEST_SPLIT")!=nullptr,again=getenv("YAP_TEST_RETURN")!=nullptr;
     bool finishPaths=getenv("YAP_TEST_DISMISS")||again;
-    for(int i=-1;i<(stale||split||again?2:12);i++)@autoreleasepool{
+    for(int i=-1;i<(stale||split||again||freeze||damage?2:12);i++)@autoreleasepool{
         unsigned token=unsigned(31+i*11);
         if(!stale||i<0)paintID=token;
         triggerAt=CACurrentMediaTime();stampFrame=true;shownAt=0;
@@ -124,6 +161,8 @@ static int visible(){
         resizeDeck(0);panel.ignoresMouseEvents=YES;
         casing.hidden=split&&i>=0;
         [panel orderFrontRegardless];
+        unsigned first=submissions+1;
+        frozenAt=freeze&&i>=0?first:0;
         startClock();
         if(stale&&i>=0){pump(.08);paintID=token;}
         if(split&&i>=0){pump(.08);casing.hidden=NO;}
@@ -135,7 +174,7 @@ static int visible(){
             if(engine.session.voice(0)!=0)return 10;
         }
         double stop=CACurrentMediaTime();
-        calls.push_back({triggerAt,stop,shownAt});
+        calls.push_back({triggerAt,stop,shownAt,first,submissions.load()});
         if(route==0||route==1){
             if(!testing||fixturePID||external||mic||target||panel.keyWindow)return 11;
             bench=false;finish();bench=true;
@@ -169,22 +208,33 @@ static int visible(){
     [stage orderOut:nil];
     printf("observations=%zu\n",observed.size());
     unsigned missed=0,late=0,partial=0,splitTrials=0,returns=0;
+    unsigned undecodable=0,stalled=0,matched=0,initial=0,zero=0;
+    profile::Samples offset;
     for(size_t i=0;i<calls.size();i++){
-        auto [start,stop,stamp]=calls[i];
+        auto [start,stop,stamp,first,last]=calls[i];
         double end=i+1<calls.size()?calls[i+1].start:CACurrentMediaTime();
         double body=0,led=0,wave=0,gone=0;
         bool resurfaced=false;
         auto before=partial;
         unsigned firstMark=0,wrong=0,expected=20+11*unsigned(i);
         double fresh=0;
+        unsigned prev=0,head=0,reported=0,distinct=0;
+        for(unsigned j=first;j<=last;j++){
+            double time=marks[j].time;
+            if(time>0&&std::abs(time-stamp)<.000001){reported=j;break;}
+        }
         for(auto f:observed)if(f.time>=start&&f.time<end){
             bool visible=f.body||f.led||f.wave||f.shell;
             if(visible&&!(f.body&&f.led&&f.wave&&f.shell))++partial;
             if(f.time<stop){
                 if(f.body){
-                    if(!body){body=f.time;firstMark=f.token;}
-                    if(f.token!=expected)++wrong;
+                    unsigned j=decode(f.token);
+                    if(!body){body=f.time;head=j;firstMark=j?marks[j].take:0;}
+                    if(!j||j>submissions){++undecodable;continue;}
+                    if(j<first||j>last||j<prev||marks[j].take!=expected)++wrong;
                     else if(!fresh)fresh=f.time;
+                    if(j!=prev)++distinct;
+                    prev=j;
                 }
                 if(!led&&f.led)led=f.time;
                 if(!wave&&f.wave)wave=f.time;
@@ -196,6 +246,14 @@ static int visible(){
         auto gap=[](double t,double t0){return t?(t-t0)*1e3:-1;};
         printf("trial=%zd case=%.2f rec=%.2f wave=%.2f first_present=%.2f gone=%.2f returned=%d\n",i,gap(body,start),gap(led,start),gap(wave,start),gap(stamp,start),gap(gone,stop),resurfaced);
         printf("surface=%zu expected=%u observed=%u wrong=%u fresh=%.3f ms\n",i,expected,firstMark,wrong,gap(fresh,start));
+        if(head&&reported&&head>=first&&head<=last){
+            ++matched;
+            initial+=head==first;
+            zero+=marks[head].time.load()==0;
+            offset.ms.push_back(gap(stamp,body));
+            printf("drawn=%u captured=%u timestamped=%u distinct=%u\n",last-first+1,head-first+1,reported-first+1,distinct);
+        }
+        if(distinct==1&&last>=first+5)++stalled;
         if(resurfaced)++returns;
         if(before!=partial)++splitTrials;
         if(!body||!led||!wave||!stamp||!gone||!fresh){++missed;continue;}
@@ -207,6 +265,12 @@ static int visible(){
     caseOn.show("case");recOn.show("rec");waveOn.show("wave");metal.show("metal");hidden.show("gone");
     printf("windows=%zu stale=%u gaps=%u\n",calls.size(),late,missed);
     printf("partial=%u returned=%u finishPaths=%d\n",partial,returns,finishPaths);
+    printf("timestamps=%u firstDraw=%u withoutTimestamp=%u invalid=%u stalled=%u\n",matched,initial,zero,undecodable,stalled);
+    if(!offset.ms.empty())offset.show("metal_minus_image");
+    if((freeze&&stalled!=2)||(damage&&!undecodable))return 20;
+    if(stalled)return 22;
+    if(undecodable)return 23;
+    if(matched!=calls.size())return 24;
     if((stale&&late!=2)||(split&&splitTrials!=2)||(again&&returns!=2))return 20;
     if(missed)return 8;
     if(returns)return partial||late?20:18;

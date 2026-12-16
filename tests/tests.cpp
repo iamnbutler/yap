@@ -21,6 +21,59 @@ static void assess(){
     assert(errors(tokens("two"),tokens("one two three"))==2);
     assert(errors(tokens("Go ahead"),tokens(""))==2);
     assert(!exactTerm("Use C++","C")&&exactTerm("Use C++.","C++")&&!exactTerm("AppKit2","AppKit"));
+    for(int hz:{8000,16000,22050,44100,48000,96000,384000}){
+        Tape t;t.reset(hz);
+        auto step=[&](float y){
+            std::vector<float> samples(t.width,y);
+            t.feed(samples,[](auto,bool){});
+        };
+        for(float volume:{.00005f,.0009f,.7f})for(int begin:{0,1,3,4,6,23,66}){
+            t.reset(hz);
+            for(int k=0;k<100;k++)step((k>=begin&&k<begin+25?1.f:.02f)*volume);
+            assert(opening(t)==(begin<4?Early:Later));
+        }
+        t.reset(hz);
+        for(int i=0;i<100;i++)step(i==0?1.f:.0001f);
+        assert(opening(t)==Unknown);
+        t.reset(hz);
+        for(int k=0;k<240;k++)step(k==0?1.f:k==1?.8f:(k>=30&&k<90?.0006f:0.f));
+        assert(opening(t)==Later);
+        for(int k=240;k<384;k++)step(.7f);
+        assert(opening(t)==Later);
+        step(0);
+        assert(opening(t)==Unknown);
+    }
+    for(unsigned chunk:{139,640,16000,33666,38400,96000}){
+        Tape a,b;a.reset(16000);b.reset(16000);
+        std::vector<float> x(96000);
+        for(unsigned j=1600;j<16000;++j)x[j]=.01f;
+        std::vector<size_t> split,whole;
+        unsigned band=0;
+        for(size_t start=0;start<x.size();start+=chunk){
+            auto v=std::span<const float>(x).subspan(start,std::min<size_t>(chunk,x.size()-start));
+            b.feed(v,[&](auto s,bool){whole.push_back(s.size());});
+            auto ready=voice::readOpening(a,v,band,[&](auto buffer){
+                a.feed(buffer,[&](auto s,bool){split.push_back(s.size());});
+                return a.frames==38400;
+            });
+            assert(ready==(start<38400&&start+v.size()>=38400));
+        }
+        assert(band==Later&&a.frames==x.size()&&split==whole);
+    }
+    Tape proof;proof.bins=100;
+    assert(opening(proof)==Unknown);
+    for(auto &b:proof.bars)b.rms=1;
+    assert(opening(proof)==Unknown);
+    proof.bins=29;
+    for(int j=0;j<5;j++)proof.bars[j].rms=0;
+    assert(opening(proof)==Unknown);
+    proof.bins=30;
+    assert(opening(proof)==Later);
+    for(float v:{NAN,INFINITY,-.1f}){
+        proof.bars[0].rms=v;
+        assert(opening(proof)==Unknown);
+    }
+    puts("Early sound, later sound, single impulses, low contrast and missing evidence across seven input rates passed");
     Study x;
     std::vector<string_view> seen;
     for(auto &p:list){

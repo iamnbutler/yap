@@ -41,11 +41,13 @@ The first command downloads approximately 609 MB of [Parakeet Unified English Co
 
 **Dictionary** keeps custom spellings and aliases on this Mac. Add one per line, such as `pine desk => PineDesk`. Imported terms can be reviewed before you save. **Voice Check** lets you read 50 short prompts at your own pace. It scores each stage of recognition without inserting the results into another app. Choose **View Scores → Compare** to see which local model made fewer word errors on the same recordings. Apple’s fast recognizer can finish up to two seconds after the take. Ordinary dictation never waits for that comparison.
 
+**First word misses** groups new readings by when the first strong sound began. **First 40 ms** means the recording starts with little quiet time. **Later** means the first sustained sound started at least 40 ms in. **Unclear** covers short takes and low contrast. Background sounds can count, so this check alone cannot establish that the mic missed any words. Only the category is saved for this comparison. Older readings still count toward word errors.
+
 If Parakeet returns an uncertain C and the local recognizers have evidence of plus signs, Yap can check Apple’s final transcript until 96 ms after you stop speaking. It restores C++ only with both signs and matching nearby words. This check is limited to one unedited speech segment. It uses no network. The “Yap ready” time includes this check.
 
 Yap keeps repetitions, filler words and spacing inside quoted speech when the recognizer supplies quote marks or backticks. You can also type an exact phrase or replace selected words during a recording.
 
-**Last Take Timings** separates Option down, the microphone request, the [system timestamp on the first audio buffer](https://developer.apple.com/documentation/avfaudio/avaudiosinknodereceiverblock), and when Yap reads that buffer. Voice Check reports both delays from Option down with sample counts. Unavailable measurements are omitted from medians. The handoff time measures when Yap sends text. Only the destination can observe when that text appears.
+**Last Take Timings** separates Option down, the microphone request, the [system timestamp on the first audio buffer](https://developer.apple.com/documentation/avfaudio/avaudiosinknodereceiverblock), and when Yap reads that buffer. Voice Check reports both delays from Option down with sample counts. Unavailable measurements are omitted from medians. The first [Metal timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) is the earliest nonzero presentation time reported to Yap. The opening frame can already be in the window when Metal first supplies a time for a later frame. The handoff time measures when Yap sends text. Only the destination can observe when that text appears.
 
 ## Privacy
 
@@ -62,7 +64,7 @@ The offline checks use Python 3 and CBMC. The native speech suite also needs ffm
 make check           # sanitized C++ tests and offline installer checks
 make verify          # CBMC on the decision functions, including fault controls
 make test            # both checks, simulated delivery, editor, speech replay and renders
-make visible         # self-only window captures, dismissal and three deliberate faults
+make visible         # self-only window captures, draw IDs, dismissal and five faults
 make native-check    # local Parakeet replays with the optional model installed
 YAP_NATIVE_TEST=1 YAP_LONG_PACING=1 make pacing  # 60 seconds of generated speech and animation
 ```
