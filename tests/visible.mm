@@ -13,7 +13,7 @@ static void identify(float *marks){
 #import <mach/mach_time.h>
 struct Shot {
     double time;
-    bool body,led,wave;
+    bool body,led,wave,shell;
     unsigned token;
 };
 static std::vector<Shot> observed;
@@ -54,7 +54,12 @@ static dispatch_queue_t streamQ;
         if(q[2]>175&&q[1]>72&&q[1]<210&&q[0]<120)stamp|=1u<<k;
         else if(q[2]>95||q[1]>95||q[0]>115)stamp|=256;
     }
-    observed.push_back({t,body,led,count>22,stamp});
+    unsigned shell=0;
+    for(int x:{129,936,48,970}){
+        auto q=pixel(x,x==48||x==970?430:100);
+        if(q[3]>249&&q[0]+q[1]+q[2]<670)++shell;
+    }
+    observed.push_back({t,body,led,count>22,shell>=3,stamp});
     CVPixelBufferUnlockBaseAddress(b,kCVPixelBufferLock_ReadOnly);
 }
 @end
@@ -107,7 +112,9 @@ static int visible(){
     struct WindowTimes{double start,close,metal;};
     std::vector<WindowTimes> calls;
     bool stale=getenv("YAP_STALE_FRAME")!=nullptr;
-    for(int i=-1;i<(stale?2:12);i++)@autoreleasepool{
+    bool split=getenv("YAP_TEST_SPLIT")!=nullptr,again=getenv("YAP_TEST_RETURN")!=nullptr;
+    bool finishPaths=getenv("YAP_TEST_DISMISS")||again;
+    for(int i=-1;i<(stale||split||again?2:12);i++)@autoreleasepool{
         unsigned token=unsigned(31+i*11);
         if(!stale||i<0)paintID=token;
         triggerAt=CACurrentMediaTime();stampFrame=true;shownAt=0;
@@ -115,14 +122,43 @@ static int visible(){
         mode=Rec;place();syncEditor();
         centerX=NSMidX(shape);topEdge=NSMaxY(shape);
         resizeDeck(0);panel.ignoresMouseEvents=YES;
+        casing.hidden=split&&i>=0;
         [panel orderFrontRegardless];
         startClock();
         if(stale&&i>=0){pump(.08);paintID=token;}
+        if(split&&i>=0){pump(.08);casing.hidden=NO;}
         pump(.263+.003*i);
+        int route=finishPaths&&i>=0?i%4:-1;
+        auto t=engine.session.gate.token;
+        if(route==0){
+            last=nil;
+            if(engine.session.voice(0)!=0)return 10;
+        }
         double stop=CACurrentMediaTime();
-        [panel orderOut:nil];
         calls.push_back({triggerAt,stop,shownAt});
-        discardTake();pump(.197+.005*(i%3));
+        if(route==0||route==1){
+            if(!testing||fixturePID||external||mic||target||panel.keyWindow)return 11;
+            bench=false;finish();bench=true;
+            if(target||rememberedWindow||rememberedField)return 12;
+            pump(i==8?.534:.077);
+            if(route==0){
+                if(!engine.session.hear(t,0,"Check the blue folder.","",true))return 13;
+                changed();
+                if(mode!=Hold||![last isEqual:@"Check the blue folder."])return 14;
+            }else if(mode!=Trouble)return 15;
+        }else if(route==2){
+            engine.session.edit("Check the blue folder.",0);
+            finishing=t;engine.seal();
+            [panel orderOut:nil];stopClock();pump(.077);
+            if(!engine.session.issue())return 19;
+            settle(Done);
+        }else if(route==3)discardTake();
+        else{[panel orderOut:nil];discardTake();}
+        if(again&&i>=0){
+            pump(i?.555:.055);[panel orderFrontRegardless];pump(.096);[panel orderOut:nil];
+        }
+        pump(route<0?.197+.005*(i%3):i>=8?2.08:.716);
+        if(route>=0&&(panel.visible||stopping||finishing))return 16;
     }
     done=false;
     [stream stopCaptureWithCompletionHandler:^(NSError *){
@@ -132,15 +168,18 @@ static int visible(){
     dispatch_sync(streamQ,^{});
     [stage orderOut:nil];
     printf("observations=%zu\n",observed.size());
-    unsigned missed=0,late=0;
+    unsigned missed=0,late=0,partial=0,splitTrials=0,returns=0;
     for(size_t i=0;i<calls.size();i++){
         auto [start,stop,stamp]=calls[i];
         double end=i+1<calls.size()?calls[i+1].start:CACurrentMediaTime();
         double body=0,led=0,wave=0,gone=0;
         bool resurfaced=false;
+        auto before=partial;
         unsigned firstMark=0,wrong=0,expected=20+11*unsigned(i);
         double fresh=0;
         for(auto f:observed)if(f.time>=start&&f.time<end){
+            bool visible=f.body||f.led||f.wave||f.shell;
+            if(visible&&!(f.body&&f.led&&f.wave&&f.shell))++partial;
             if(f.time<stop){
                 if(f.body){
                     if(!body){body=f.time;firstMark=f.token;}
@@ -150,14 +189,16 @@ static int visible(){
                 if(!led&&f.led)led=f.time;
                 if(!wave&&f.wave)wave=f.time;
             }else{
-                if(!gone&&!f.body&&!f.led)gone=f.time;
-                if(gone&&(f.body||f.led))resurfaced=true;
+                if(!gone&&!visible)gone=f.time;
+                if(gone&&visible)resurfaced=true;
             }
         }
         auto gap=[](double t,double t0){return t?(t-t0)*1e3:-1;};
         printf("trial=%zd case=%.2f rec=%.2f wave=%.2f first_present=%.2f gone=%.2f returned=%d\n",i,gap(body,start),gap(led,start),gap(wave,start),gap(stamp,start),gap(gone,stop),resurfaced);
         printf("surface=%zu expected=%u observed=%u wrong=%u fresh=%.3f ms\n",i,expected,firstMark,wrong,gap(fresh,start));
-        if(!body||!led||!wave||!stamp||!gone||!fresh||resurfaced){++missed;continue;}
+        if(resurfaced)++returns;
+        if(before!=partial)++splitTrials;
+        if(!body||!led||!wave||!stamp||!gone||!fresh){++missed;continue;}
         if(wrong||firstMark!=expected||fresh!=body)++late;
         if(i){
             caseOn.ms.push_back(gap(body,start));recOn.ms.push_back(gap(led,start));waveOn.ms.push_back(gap(wave,start));hidden.ms.push_back(gap(gone,stop));metal.ms.push_back(gap(stamp,start));
@@ -165,6 +206,11 @@ static int visible(){
     }
     caseOn.show("case");recOn.show("rec");waveOn.show("wave");metal.show("metal");hidden.show("gone");
     printf("windows=%zu stale=%u gaps=%u\n",calls.size(),late,missed);
-    return missed?8:late?9:0;
+    printf("partial=%u returned=%u finishPaths=%d\n",partial,returns,finishPaths);
+    if((stale&&late!=2)||(split&&splitTrials!=2)||(again&&returns!=2))return 20;
+    if(missed)return 8;
+    if(returns)return partial||late?20:18;
+    if(partial)return late?20:17;
+    return late?9:0;
 }
 int main(){@autoreleasepool{return visible();}}

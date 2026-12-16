@@ -43,6 +43,8 @@ The first command downloads approximately 609 MB of [Parakeet Unified English Co
 
 If Parakeet returns an uncertain C and the local recognizers have evidence of plus signs, Yap can check Apple’s final transcript until 96 ms after you stop speaking. It restores C++ only with both signs and matching nearby words. This check is limited to one unedited speech segment. It uses no network. The “Yap ready” time includes this check.
 
+Yap keeps repetitions, filler words and spacing inside quoted speech when the recognizer supplies quote marks or backticks. You can also type an exact phrase or replace selected words during a recording.
+
 ## Privacy
 
 - Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.
@@ -58,6 +60,7 @@ The offline checks use Python 3 and CBMC. The native speech suite also needs ffm
 make check           # sanitized C++ tests and offline installer checks
 make verify          # CBMC on the decision functions, including fault controls
 make test            # both checks, simulated delivery, editor, speech replay and renders
+make visible         # self-only window captures, dismissal and three deliberate faults
 make native-check    # local Parakeet replays with the optional model installed
 YAP_NATIVE_TEST=1 YAP_LONG_PACING=1 make pacing  # 60 seconds of generated speech and animation
 ```

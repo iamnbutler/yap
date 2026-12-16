@@ -141,6 +141,9 @@ build/display-test: build/visible.o build/speech.o
 visible: app build/display-test
 	cp "$(APP)/Contents/Resources/Deck.lzfse" build/
 	build/display-test
+	YAP_TEST_DISMISS=1 build/display-test
+	@status=0; YAP_TEST_SPLIT=1 build/display-test || status=$$?; test $$status = 17 && echo "Rejected partial opening"
+	@status=0; YAP_TEST_RETURN=1 build/display-test || status=$$?; test $$status = 18 && echo "Rejected second appearance"
 	@status=0; YAP_STALE_FRAME=1 build/display-test || status=$$?; test $$status = 9 && echo "Rejected stale opening"
 
 parakeet: tools/parakeet.json tools/parakeet.py

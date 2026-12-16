@@ -46,9 +46,20 @@ struct Quotes {
             size_t size=1;
             if(tail.starts_with("“")){close="”";size=3;}
             else if(tail.starts_with("‘")){close="’";size=3;}
-            else if(s[p]=='"'||s[p]=='\x60'||(s[p]=='\''&&(!p||s[p-1]==' ')))close=s.substr(p,1);
+            else if(s[p]=='"'||s[p]=='\x60'||(s[p]=='\''&&(!p||std::string_view(" \n\r\t([{:,").find(s[p-1])!=s.npos)))close=s.substr(p,1);
             else{++p;continue;}
             auto end=s.find(close,p+size);
+            auto interior=[](unsigned char c){
+                return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c>=128;
+            };
+            while(end!=s.npos){
+                size_t start=end,following=end+close.size();
+                while(start>p+size&&s[start-1]=='\\')--start;
+                bool apostrophe=(close=="'"||close=="’")&&end>p+size&&following<s.size()&&
+                    interior(s[end-1])&&interior(s[following]);
+                if(!apostrophe&&!((end-start)&1))break;
+                end=s.find(close,following);
+            }
             size_t after=end==s.npos?s.size():end+close.size();
             regions.emplace_back(p,after);
             p=after;

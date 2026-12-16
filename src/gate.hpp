@@ -137,5 +137,15 @@ inline bool previewAllowed(bool primary,bool installed,bool leading,bool fastDon
     if(primary)return installed&&!fullDone&&nonempty;
     return !fastDone&&!leading;
 }
+enum WordAction { Retain, Omit, RemoveComma, MoveStop };
+inline WordAction wordAction(bool quoted,bool filler,bool repeated,char preceding,char last){
+    if(quoted||(!filler&&!repeated))return Retain;
+    bool end=preceding=='.'||preceding=='?'||preceding=='!';
+    if(!filler&&end)return Retain;
+    if(!preceding||end)return Omit;
+    if(last=='.'||last=='?'||last=='!')return MoveStop;
+    if(preceding==','&&(repeated||last==','))return RemoveComma;
+    return Omit;
+}
 inline unsigned choose(bool typed, bool cleaned) { return typed ? 0 : cleaned ? 2 : 1; }
 }

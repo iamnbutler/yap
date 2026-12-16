@@ -160,6 +160,21 @@ int main() {
     bool hidden=nondet_bool(),secure=nondet_bool();
     bool authorized=permit(g,a.token,finishing,trust,target,hidden,secure,text,ok);
     claim(authorized == (g.token==a.token && g.phase==Issued && trust && target && text && ok && finishing==a.token && hidden && !secure));
+    {
+        bool quoted=nondet_bool(),filler=nondet_bool(),repeated=nondet_bool();
+        char prev=char(nondet_uint()),last=char(nondet_uint());
+        auto op=wordAction(quoted,filler,repeated,prev,last);
+        bool closed=prev=='?'||prev=='.'||prev=='!';
+        bool punctuation=last=='!'||last=='.'||last=='?';
+        claim(!quoted||op==Retain);
+        claim(op==Retain||filler||repeated);
+        claim(op!=RemoveComma||prev==',');
+        claim(op!=MoveStop||(prev&&punctuation&&!closed));
+        claim(!closed||filler||op==Retain);
+        claim(quoted||!filler||op!=Retain);
+        claim(quoted||!prev||closed||!punctuation||(!filler&&!repeated)||op==MoveStop);
+        claim(quoted||prev!=','||(!repeated&&(!filler||last!=','))||punctuation||op==RemoveComma);
+    }
     bool typed = nondet_bool();
     claim((choose(typed,ok) == 0) == typed);
     Token i=nondet_ull(), len=nondet_ull();

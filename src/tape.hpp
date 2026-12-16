@@ -26,23 +26,38 @@ inline string strip(string_view a){
 }
 inline char lower(char c){return c>='A'&&c<='Z'?char(c+32):c;}
 inline string spoken(string_view x){
-    string r, prev;
-    for(size_t i=0,j; i<x.size(); i=j) {
+    string r,prev;
+    Quotes spans(x);
+    auto next=spans.regions.begin();
+    for(size_t i=0,j;i<x.size();i=j){
         j=i+1;
         if(space(x[i]))continue;
-        while(j<x.size()&&!space(x[j]))++j;
-        string w(x.substr(i,j-i)), key;
-        for(char c:w) if(!in(c,",.!?"))key+=lower(c);
-        if(key=="um" || key=="umm" || key=="uh" || key=="uhh" || key=="erm"){
-            if(r.ends_with(',') && w.ends_with(','))r.pop_back();
-            continue;
+        bool quoted=false;
+        j=i;
+        while(j<x.size()&&!space(x[j])){
+            if(next!=spans.regions.end()&&next->first==j){
+                j=next->second;++next;quoted=true;
+            }else ++j;
         }
-        if(key==prev && (key=="the" || key=="i" || key=="a" || key=="we" || key=="please") && !r.empty() && !in(r.back(),".?!")){
-            if(r.ends_with(','))r.pop_back();
-            continue;
+        auto w=x.substr(i,j-i);
+        string key;
+        if(!quoted){
+            auto stem=w.substr(0,w.find_first_of(",.!?"));
+            if(stem.size()<=6&&w.find_first_not_of(",.!?",stem.size())==w.npos)
+                for(char c:stem)key+=lower(c);
+        }
+        bool filler=key=="um"||key=="umm"||key=="uh"||key=="uhh"||key=="erm";
+        bool repeated=key==prev&&(key=="the"||key=="i"||key=="a"||key=="we"||key=="please");
+        switch(wordAction(quoted,filler,repeated,r.empty()?0:r.back(),w.back())){
+            case Retain:break;
+            case Omit:continue;
+            case RemoveComma:r.pop_back();continue;
+            case MoveStop:
+                if(r.back()==',')r.pop_back();
+                r+=w.back();continue;
         }
         prev=key;
-        if(!r.empty() && !in(w.front(),".,?!:;)"))r+=' ';
+        if(!r.empty()&&!in(w.front(),".,?!:;)"))r+=' ';
         r+=w;
     }
     return r;

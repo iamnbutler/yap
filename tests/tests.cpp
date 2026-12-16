@@ -114,6 +114,57 @@ static void lexiconTests(){
     }
     puts("Dictionary rules, literal edits, homonyms, C++ evidence, rejection and 4000 byte sequences passed");
 }
+static void speechLiterals(){
+    unsigned cases=0;
+    for(auto [open,close]:std::array<std::pair<string,string>,5>{{{"\"","\""},{"'","'"},{"“","”"},{"‘","’"},{"`","`"}}}){
+        for(auto x:{"write um as it sounds","use the the article","copy   this  row","please please try again","don’t remove uh the the code","don't remove uh the the code","um   42","write   git hub here","🧭 I I opened the door","do not delete um ever","do it, um, now","copy the   field\tand  stop"}){
+            for(bool corrupt:{false,true}){
+                auto literal=open+x+close;
+                auto raw="Please please check "+literal+" in the app and open git hub for this project.";
+                auto alt="Please check "+(corrupt?open+"try GitHub now"+close:literal)+" in the app and open GitHub for this project.";
+                auto want="Please check "+literal+" in the app and open GitHub for this project.";
+                Session s;
+                assert(s.start());s.useDictionary=true;
+                int slot=s.voice(0);
+                assert(s.hear(1,slot,raw,"",false));
+                assert(s.assist(1,slot,1,alt,true));
+                ++cases;
+                auto draft=s.output(false);
+                assert(s.hear(1,slot,raw,"",true));
+                auto ready=s.output();
+                assert(ready==want&&draft==want);
+                assert(s.output()==ready);
+            }
+        }
+    }
+    assert(cases==120);
+    for(auto [raw,want]:std::array<std::pair<string,string>,8>{{{"Please, please stop.","Please stop."},{"Why, um, should we go?","Why should we go?"},{"The the area.","The area."},{"Can you please please?","Can you please?"},{"Go ahead, um.","Go ahead."},{"I uh I think so.","I think so."},{"Is it very very slow?","Is it very very slow?"},{"Do not, um, change my mind.","Do not change my mind."}}}){
+        assert(spoken(raw)==want);
+    }
+    for(string phrase:{"Keep 'a don't  uh run' exactly.", "Say “I I agree”.", "Read:('the the').",
+            "Print \"she said \\\"uh\\\" and uh again\".", "Write the `the the\tx` token.",
+            "Keep ‘don't it’s um now’ or ‘we we’ in place.", "Use\t\"the the   um\" here.",
+            "Show ‘the the’ and \"um uh\" again.", "Show \"um   I I  post", "Set \"I I\" and `a  a` to \"um\".",
+            "The U.M. example.", "I. I thought you said no.", "Never remove no no or no, no."}){
+        auto expected=phrase;
+        if(expected.starts_with("Use\t"))expected[3]=' ';
+        assert(spoken(phrase)==expected);
+    }
+    for(string w:{"the the","uh  uh","I I","um uh","please please","we we","a a"}){
+        for(string head:{"","Can you keep ","👋 ","It’s the phrase "}){
+            string q=head+"“say "+w+" as is”";
+            assert(spoken(q)==q);
+            for(size_t i=0;i<=q.size();i++){
+                auto prefix=q.substr(0,i);
+                while(!prefix.empty()&&space(prefix.back())&&prefix.find("“")==string::npos)prefix.pop_back();
+                assert(spoken(prefix)==prefix);
+            }
+        }
+        Session s;assert(s.start());
+        s.edit(w,0);assert(s.output()==w);
+    }
+    puts("120 spoken quote pairs, progressive drafts, contractions, escapes, punctuation and typed controls passed");
+}
 static void signTests(){
     Decoder local={
         [](Token t,unsigned slot,double hz){return speech_begin(t,int(slot),hz,false);},
@@ -568,7 +619,7 @@ int main(){
     optionTests();
     ingress();
     corrections();
-    signTests();
+    signTests();speechLiterals();
     nativeRace();
     revisions();
     race();
