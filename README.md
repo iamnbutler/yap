@@ -43,6 +43,10 @@ The first command downloads approximately 609 MB of [Parakeet Unified English Co
 
 With **Live OpenAI Corrections** on, **Compare** also counts word errors in completed OpenAI replies and in Yap’s result for the same readings. These totals may cover fewer readings than the local comparison. After Yap finishes, Voice Check can listen for the reply to a single, already submitted segment for up to two seconds from stop. It sends no extra audio for scoring. A late reply changes only the numbers. Starting another take, closing Voice Check or turning off live corrections ends the comparison.
 
+When a spelling has an everyday meaning, Yap checks nearby words. For example, adding README to **Dictionary** lets you say “Can you read me the README for this project?” A pair you enter explicitly, such as “read me => README”, can override that preference. Quotes and typed text stay protected.
+
+In an unedited take, Yap can restore missing spaces between two known products. For example, it can turn “Yapin Hive” into “Yap in Hive” if the live draft already says “Yap in” and the earlier words agree. It never waits for that draft.
+
 **First word misses** groups new readings by when the first strong sound began. **First 40 ms** means the recording starts with little quiet time. **Later** means the first sustained sound started at least 40 ms in. **Unclear** covers short takes and low contrast. Background sounds can count, so this check alone cannot establish that the mic missed any words. Only the category is saved for this comparison. Older readings still count toward word errors.
 
 If Parakeet returns an uncertain C and the local recognizers have evidence of plus signs, Yap can check Apple’s final transcript until 96 ms after you stop speaking. It restores C++ only with both signs and matching nearby words. This check is limited to one unedited speech segment. It uses no network. The “Yap ready” time includes this check.

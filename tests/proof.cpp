@@ -248,10 +248,35 @@ int main() {
     claim(!cap||i!=len||samples!=cap||len>spill-1-cap||capture);
     claim(!samples||i>=spill||len!=i||i>=spill-samples||samples>cap||capture);
     bool voice=nondet_bool(),closed=nondet_bool(),digits=nondet_bool(),custom=nondet_bool(),alias=nondet_bool();
-    bool term=personalTerm(voice,risk,digits,custom,alias,tech);
+    bool ordinary=nondet_bool();
+    {
+        Token width=nondet_ull(),name=nondet_ull(),dest=nondet_ull();
+        bool final=nondet_bool(),known=nondet_bool(),literal=nondet_bool(),agree=nondet_bool();
+        unsigned gap=brandGap(width,name,dest,final,tech,known,literal,agree);
+        claim(gap<=2);
+        claim(!gap||agree);
+        claim(!gap||final);
+        claim(!gap||tech);
+        claim(!gap||known);
+        claim(!gap||!literal);
+        claim(!gap||(name>=3&&dest>=3&&name<=24&&dest<=24));
+        claim(!gap||name<width);
+        claim(gap!=1||width-name==2);
+        claim(gap!=2||name+2<width);
+        claim(gap!=2||width-name-2==dest);
+        bool allowed=final&&tech&&known&&!literal&&agree&&name>=3&&name<=24&&dest>=3&&dest<=24;
+        claim(!allowed||width!=name+2||gap==1);
+        claim(!allowed||width!=name+2+dest||gap==2);
+    }
+    bool term=personalTerm(voice,risk,digits,custom,alias,tech,ordinary);
     claim(!term||(voice&&!risk&&digits&&tech));
     claim(!term||!alias||custom);
-    claim(!voice||risk||!digits||!tech||(!custom&&alias)||term);
+    claim(!term||!ordinary||alias);
+    claim(!voice||risk||!digits||!tech||!custom||!alias||term);
+    claim(!voice||risk||!digits||!tech||alias||ordinary||term);
+    claim(!personalTerm(false,risk,digits,custom,alias,tech,ordinary));
+    claim(!personalTerm(voice,true,digits,custom,alias,tech,ordinary));
+    claim(!personalTerm(voice,risk,digits,custom,false,tech,true));
     {
         Gate g={nondet_ull(),Phase(nondet_uint()),nondet_uint()};
         Token t=nondet_ull();

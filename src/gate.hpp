@@ -129,8 +129,13 @@ inline CheckResult review(Token pinned,Token take,unsigned id,bool shown,bool is
     if(pinned!=take||id>=50||!shown||!issued)return CheckResult::Drop;
     return CheckResult::Score;
 }
-inline bool personalTerm(bool spoken,bool protectedSpan,bool sameDigits,bool personal,bool alias,bool scoped){
-    return spoken&&!protectedSpan&&sameDigits&&scoped&&(!alias||personal);
+inline unsigned brandGap(Token width,Token product,Token host,bool finished,bool scope,bool known,bool literal,bool agreed){
+    if(!agreed||!finished||!scope||!known||literal||product<3||product>24||host<3||host>24)return 0;
+    if(width==product+2)return 1;
+    return width==product+2+host?2:0;
+}
+inline bool personalTerm(bool spoken,bool protectedSpan,bool sameDigits,bool personal,bool alias,bool scoped,bool ordinary){
+    return spoken&&!protectedSpan&&sameDigits&&scoped&&(alias?personal:!ordinary);
 }
 constexpr unsigned signLimit=96000;
 inline unsigned signBudget(Gate g,Token token,unsigned slot,unsigned runs,bool local,bool available,bool clean,bool unresolved,unsigned age){

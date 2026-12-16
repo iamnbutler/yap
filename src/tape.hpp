@@ -251,6 +251,7 @@ struct Session {
             if(useDictionary&&!v.typed){
                 auto &book=dictionary?*dictionary:standardDictionary();
                 s=book.format(s,v.support,!pending,!v.typed);
+                book.separate(s,v.follow,v.final&&runs.size()==1&&edits.empty());
             }
             add(std::move(s),v.typed,justTail);
             if(pending&&!justTail&&!joined)add(strip(v.tail),false,true);

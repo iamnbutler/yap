@@ -95,6 +95,99 @@ static void assess(){
     assert(x.rows[4].state==State::Edited&&!x.label(4,false));
     puts("50 independent prompts, exclusions, holdouts, punctuation, exact targets and word costs passed");
 }
+static void productSpaces(){
+    auto &book=standardDictionary();
+    string intro="Open the latest build of ";
+    unsigned pairs=0;
+    for(string x:{"Yap","GitHub","Xcode","AppKit","OpenAI","MyGo"})for(string y:{"Hive","Reforge","Claude","SwiftUI","Codex","GitHub"}){
+        if(x==y)continue;
+        string folded=y;
+        for(auto &z:folded)z=lower(z);
+        string clue=intro+x+" in",want=clue+" "+y;
+        for(string raw:{intro+x+"in "+y,intro+x+"in"+folded}){
+            for(string support:{clue,want}){
+                auto check=raw;
+                book.separate(check,support,false);assert(check==raw);
+                book.separate(check,support,true);assert(check==want);
+                book.separate(check,support,true);assert(check==want);
+                Session s;assert(s.start());auto t=s.gate.token;
+                assert(s.voice(0)==0&&s.hear(t,0,raw,"",false));
+                assert(s.assist(t,0,1,support,false)&&s.output(false)==raw);
+                assert(s.closeVoice()==0&&s.apply(Seal,t)&&s.hear(t,0,raw,"",true));
+                assert(s.output()==want+".");
+                assert(s.issue()&&!s.assist(t,0,2,raw,true)&&s.output()==want+".");
+                ++pairs;
+            }
+            for(string support:{intro+x+" and "+y,intro+x,intro+x+" in 5",intro+x+" inside",intro+x+" in /tmp",intro+"not "+x+" in",intro+"\""+x+" in\"",intro+x+"-in"}){
+                auto check=raw;
+                book.separate(check,support,true);
+                assert(check==raw);
+            }
+        }
+    }
+    string clue=intro+"Yap in Hive",raw=intro+"Yapin Hive";
+    for(string ending:{"YapInHive","YapinHive","Yapin_Hive","Yapin-Hive","yapinhive","Yapin Hive.hpp","Yapin 5","Yapin Hyde","Yapin Hive/README","Yapin Hive#3","'Yapin Hive'","\"Yapin Hive\"","Yapin Hive literally","Yapin Hive verbatim","app in Hive","Yapin Hive as a variable"}){
+        string sample=intro+ending;
+        book.separate(sample,clue,true);assert(sample==intro+ending);
+    }
+    Dictionary override;
+    assert(!override.parse("Yapin Hive\n"));
+    auto literal=raw;
+    override.separate(literal,clue,true);assert(literal==raw);
+    Session s;assert(s.start());auto t=s.gate.token;
+    assert(s.voice(0)==0&&s.hear(t,0,raw,"",false)&&s.assist(t,0,1,clue,false));
+    assert(s.replace(t,0,4,"Check")&&s.closeVoice()==0&&s.apply(Seal,t)&&s.hear(t,0,raw,"",true));
+    assert(s.output()=="Check"+raw.substr(4)+".");
+    std::printf("%u agreed product phrases, no draft edits, disagreement, paths and explicit names passed\n",pairs);
+}
+static void wordUses(){
+    auto p=std::make_shared<Dictionary>();
+    assert(!p->parse("README\niPhone\nHomebrew\nCopilot\nCloudflare\n"));
+    auto &d=*p;
+    unsigned checked=0;
+    auto check=[&](string input,string expected){
+        assert(d.format(input)==expected&&d.format(expected)==expected);
+        assert(d.format(input,"",true,false)==input);
+        auto quoted="In the editor write \""+input+"\" today";
+        assert(d.format(quoted)==quoted);
+        ++checked;
+    };
+    for(string left:{"Read me","Please read me","The editor should read me","Can you read me","I had her read me"})
+        for(string right:{" a story"," the last line"," my file"," a message from GitHub"," the release notes"})
+            check(left+right,left+right);
+    for(string left:{"When I phone","If I phone","I phone","I open the app and I phone","Who do I phone"})
+        for(string right:{" home"," the office"," for help"," the editor"})check(left+right,left+right);
+    for(string term:{"read me","i phone"}){
+        for(string noun:{"my","your","the","our","their","its"}){
+            string text="Look at "+noun+" ";
+            check(text+term,text+(term=="i phone"?"iPhone":"README"));
+        }
+    }
+    for(string s:{"The copilot landed the plane","The plane was late and the copilot opened the editor",
+        "My co pilot checked the code on the tablet","This home brew project needs another week",
+        "There is a glass of home brew on my Mac","The settings screen shows a photo of home brew",
+        "The site has a photo of a cloud flare","Ask the app to read me the file",
+        "Keep the literal words read me in the editor","Open src/readme.md in the editor"})check(s,s);
+    check("Please read me the read me file","Please read me the README file");
+    check("I phone support on my I phone","I phone support on my iPhone");
+    check("Use the I phone and I phone the office","Use the iPhone and I phone the office");
+    check("The copilot used GitHub copilot to write code","The copilot used GitHub Copilot to write code");
+    check("Turn on co pilot in the editor","Turn on Copilot in the editor");
+    check("Install homebrew and put away the home brew","Install Homebrew and put away the home brew");
+    check("Update the cloud flare DNS settings","Update the Cloudflare DNS settings");
+    Session s;s.dictionary=p;assert(s.start());auto t=s.gate.token;
+    assert(s.voice(0)==0&&s.hear(t,0,"Can you read me the read me for this project","",false));
+    assert(s.output(false)=="Can you read me the README for this project");
+    assert(s.replace(t,8,15,"show me")&&s.closeVoice()==0&&s.apply(Seal,t));
+    assert(s.hear(t,0,"Can you read me the read me for that project","",true));
+    assert(s.output()=="Can you show me the README for that project.");
+    Dictionary own;
+    assert(!own.parse("read me => README\n"));
+    assert(own.format("Please read me another line")=="Please README another line");
+    assert(own.format("Open the literal phrase read me now")=="Open the literal phrase read me now");
+    assert(own.format("Can you read me a story","",true,false)=="Can you read me a story");
+    std::printf("%u technical and everyday uses, quotations, edits and explicit aliases passed\n",checked);
+}
 static void lexiconTests(){
     Dictionary d;
     assert(!d.parse("# a comment\nPineDesk\nnorth star studio => Northstar\nOrbitKit\nÉclair\nK66\n"));
@@ -683,6 +776,8 @@ int main(){
     }
     puts("First-window shift, stream bounds, one-word and context gates passed");
     assess();
+    productSpaces();
+    wordUses();
     lexiconTests();
     quietReturn();
     optionTests();
