@@ -756,6 +756,81 @@ static void quietReturn(){
     }
     puts("Post-edit quiet speech, partial bins, two edits, first word and keyboard impulses passed");
 }
+static void background(){
+    auto sound=[](Tape& a,unsigned bins,float level,std::initializer_list<unsigned> bumps,float scale){
+        std::vector<float> v(a.width*bins,level);
+        for(auto i:bumps){
+            assert(i<bins);
+            std::fill_n(v.data()+i*a.width,a.width,level*scale);
+        }
+        for(size_t j=0;j<v.size();){
+            size_t n=std::min<size_t>(v.size()-j,67+j%839);
+            a.feed(std::span<const float>(v).subspan(j,n),[](auto,bool){});
+            j+=n;
+        }
+        assert(a.bins==bins);
+        return a.stationary();
+    };
+    for(int rate:{16000,22050,44100,48000})for(float low:{1.f/32768,1.f/16}){
+        Tape x;
+        auto steady=[&](unsigned n,std::initializer_list<unsigned> bumps={},float scale=1.f){
+            x.reset(rate);return sound(x,n,low,bumps,scale);
+        };
+        assert(!steady(11)&&steady(12)&&steady(384)&&!steady(385));
+        assert(steady(64,{2,63},8)&&!steady(64,{2,44,63},2.01f));
+        assert(steady(64,{0,18,62},2)&&steady(64,{1,3,5,7,9,11},1.5f));
+        assert(steady(64,{60,61,62,63},1.25f)&&!steady(64,{60,61,62,63},1.26f));
+        assert(steady(64,{0,1,2,4,5,6},1.8f)&&!steady(64,{0,1,2,3},1.8f));
+        x.reset(rate);
+        assert(sound(x,24,0,{},1));
+    }
+    Engine e;
+    auto&s=e.session;
+    for(int i=0;i<12;++i){
+        assert(e.start(48000));
+        auto t=s.gate.token;
+        assert(!e.finishIntent(false,true).accepted&&s.gate.phase==Live);
+        if(i==1)assert(!sound(e.tape,50,.00001f,{19,20,21,22},1.32f));
+        else assert(sound(e.tape,50,.00001f,{29},12));
+        if(i==2)e.typed("Okay.");
+        else{
+            assert(s.voice(0)==0);
+            assert(s.hear(t,0,"","Okay.",false));
+            if(i==3)assert(s.replace(t,0,5,"Okay."));
+            if(i==4)assert(s.replace(t,0,5,"Yeah."));
+            if(i==5||i==6){
+                assert(s.closeVoice()==0);
+                if(i==5)s.edit("Start.",100);
+                else{
+                    assert(s.voice(100)==1);
+                    assert(s.hear(t,1,"Stop.","",true));
+                }
+            }
+            if(i==7){
+                e.abort();assert(s.gate.phase==Aborted&&!e.finishIntent(false,true).accepted);
+                continue;
+            }
+        }
+        e.seal();
+        if(i!=2){
+            assert(s.gate.phase==Drain&&!e.finishIntent(false,true).accepted);
+            assert(!s.hear(t-1,0,"Old.","",true));
+            assert(s.hear(t,0,i==8?"":i==11?"Stop.":"Okay.","",true,i==9));
+        }
+        assert(s.gate.phase==Polish);
+        auto text=s.output();
+        assert(text.empty()==(i==8));
+        if(i==4)assert(text=="Yeah.");
+        if(i==0||i==1||i==2||i==3)assert(text=="Okay.");
+        bool hold=i==0||i==11;
+        auto c=e.finishIntent(i==10,!text.empty());
+        assert(c.accepted&&c.send!=hold&&s.gate.phase==(hold?Aborted:Issued));
+        assert(!s.hear(t,0,"Late.","",true)&&s.output()==text);
+        auto again=e.finishIntent(true,true);
+        assert(!again.accepted&&!again.send&&!s.issue());
+    }
+    puts("Short replies, edits, noise, practice, cancellations and replay passed");
+}
 static void revisedWords(){
     unsigned checks=0;
     auto check=[&](string before,string selected,string replacement,string later,string expected){
@@ -815,6 +890,7 @@ static void revisedWords(){
     printf("%u whole and partial word changes across later recognizer revisions passed\n",checks);
 }
 int main(){
+    background();
     revisedWords();
     for(unsigned mask=0;mask<128;++mask){
         bool expect=(mask&31)==31&&(mask&96);

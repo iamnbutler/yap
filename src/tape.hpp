@@ -367,7 +367,7 @@ struct Session {
 };
 struct Bar {float rms=0,peak=0;bool typed=false;};
 struct Tape {
-    static constexpr int capacity=384;
+    static constexpr int capacity=soundBins;
     std::array<Bar,capacity> bars{};
     uint64_t bins=0,frames=0;
     int width=480,count=0;
@@ -385,6 +385,22 @@ struct Tape {
     }
     double seconds()const{return frames/hz;}
     Bar ago(int i) const{return i>=capacity||uint64_t(i)>=bins?Bar{}:bars[(bins-1-i)%capacity];}
+    bool stationary()const{
+        if(!shortEnvelope(bins))return false;
+        float levels[capacity];
+        for(unsigned i=0;i<bins;++i)levels[i]=bars[i].rms;
+        auto pos=levels+bins/10;
+        std::nth_element(levels,pos,levels+bins);
+        float low=*pos;
+        unsigned strong=0,run=0;
+        for(unsigned i=0;i<bins;++i){
+            float rms=bars[i].rms;
+            strong+=rms>2*low;
+            run=rms>1.25f*low?run+1:0;
+            if(!levelSound(strong,run))return false;
+        }
+        return true;
+    }
     bool returned() const {
         unsigned n=std::min<unsigned>(roll.size()/width,22);
         if(n<6)return false;

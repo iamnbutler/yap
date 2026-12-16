@@ -48,6 +48,14 @@ inline Change step(Gate g, Action e) {
     r.accepted = true;
     return r;
 }
+constexpr unsigned soundBins=384;
+inline bool shortEnvelope(Token bins){return bins>=12&&bins<=soundBins;}
+inline bool levelSound(unsigned strong,unsigned run){return strong<3&&run<4;}
+inline Change finishChoice(Gate g,Token slots,bool verbal,bool edited,bool exercise,bool text,bool steady){
+    bool hold=g.phase==Polish&&!g.pending&&slots==1&&verbal&&!edited&&!exercise&&text&&steady;
+    Action a={g.token,hold?Cancel:Cleaned,true};
+    return step(g,a);
+}
 inline bool resumeStop(Gate g,Token t,Token pending,bool blocked){
     return blocked&&t&&pending==t&&t==g.token&&(g.phase==Drain||g.phase==Polish);
 }

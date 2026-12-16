@@ -950,7 +950,8 @@ static void changed(){
     }
     if(s.gate.phase!=Polish)return;
     auto text=ns(s.output());
-    if(!s.issue())return;
+    auto choice=engine.finishIntent(practice!=0,text.length!=0);
+    if(!choice.accepted)return;
     if(takeClock.token==s.gate.token){
         takeClock.final=CACurrentMediaTime();
         takeClock.parakeet=engine.nativeFinals>0;
@@ -959,6 +960,7 @@ static void changed(){
     follow::halt();
     if(!text.length){timed(Trouble,@"No speech detected",2);return;}
     last=text;
+    if(!choice.send){settle(Hold,@"Possible background noise · Copy Last Transcript");return;}
     auto t=s.gate.token;
     if(!cursor.begin(t,text.length)){settle(Hold,@"Insertion unavailable · Copy Last Transcript");return;}
     payload=[text copy];

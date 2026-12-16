@@ -156,6 +156,13 @@ struct Engine {
         pair.drop();streams.erase(slot);
         return session.hear(t,slot,std::move(text),"",true,error);
     }
+    Change finishIntent(bool exercise,bool text){
+        auto &s=session;
+        bool spoken=!s.runs.empty()&&!s.runs[0].typed&&s.runs[0].final&&!s.incomplete;
+        auto c=finishChoice(s.gate,s.runs.size(),spoken,!s.edits.empty(),exercise,text,tape.stationary());
+        s.gate=c.state;
+        return c;
+    }
     void seal(){close();session.apply(Seal,session.gate.token);}
     void abort(){
         session.apply(Cancel,session.gate.token);

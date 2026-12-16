@@ -1,10 +1,12 @@
 #pragma once
 #include <poll.h>
 static bool armed=false;
+static unsigned changes=0;
 @interface TimedInput : NSTextView
 @end
 @implementation TimedInput
 -(void)setAccessibilitySelectedText:(NSString*)text{
+    ++changes;
     [super setAccessibilitySelectedText:text];
     if(armed){
         armed=false;
@@ -55,6 +57,7 @@ static int fixture(){
     pumpEvents(.08);
     puts("ready");fflush(stdout);
     NSFileHandle *input=NSFileHandle.fileHandleWithStandardInput;
+    __block unsigned base=0;
     __block bool quit=false;
     input.readabilityHandler=^(NSFileHandle *handle){
         auto data=[handle availableData];
@@ -64,7 +67,9 @@ static int fixture(){
                 char c=((const char *)data.bytes)[i];
                 if(c=='r'){b.string=@"";[win makeFirstResponder:b];b.selectedRange=NSMakeRange(0,0);armed=true;}
                 if(c=='u'){b.string=@"left|right";armed=false;}
-                if(c=='b'){[win makeFirstResponder:b];b.selectedRange=NSMakeRange(5,0);}
+                if(c=='b'){[win makeFirstResponder:b];b.selectedRange=NSMakeRange(5,0);base=changes;}
+                if(c=='v'&&(changes!=base||![b.string isEqual:@"left|right"]||!NSEqualRanges(b.selectedRange,NSMakeRange(5,0))))c='!';
+                if(c=='w'&&(changes!=base+1||![b.string isEqual:@"left|Okay.right"]||!NSEqualRanges(b.selectedRange,NSMakeRange(10,0))))c='!';
                 if(c=='a')[win makeFirstResponder:a];
                 if(c=='s'){[win makeFirstResponder:b];b.selectedRange=NSMakeRange(5,4);}
                 if(c=='k'){[win makeFirstResponder:keys];keys.selectedRange=NSMakeRange(1,0);}
@@ -125,7 +130,7 @@ static int deliveryTest(){
     auto begin=[&](NSString *words){
         hide();
         double start=CACurrentMediaTime();
-        if(!front()||!engine.start(words?48000:pcm.format.sampleRate))return false;
+        if(!front()||!engine.start((words||!pcm)?48000:pcm.format.sampleRate))return false;
         takeClock={engine.session.gate.token,start};
         prepareInput();mode=Rec;place();syncEditor();[panel orderFrontRegardless];[panel makeKeyWindow];[panel makeFirstResponder:writer];
         takeClock.order=CACurrentMediaTime();
@@ -210,6 +215,31 @@ static int deliveryTest(){
         command('u');
     }
     bool ok=true;
+    if(!latency){
+        for(bool word:{false,true}){
+            if(!begin(nil)){ok=false;break;}
+            command('b');
+            auto&s=engine.session;
+            auto t=s.gate.token;
+            if(s.voice(0)!=0||s.closeVoice()!=0||!s.hear(t,0,"Okay.","",true)){ok=false;break;}
+            std::vector<float> room(50*480,.00001f);
+            std::fill_n(room.data()+21*480,word?4*480:480,word?.000014f:.0005f);
+            engine.tape.feed(room,[](auto,bool){});
+            auto opened=revealed;
+            toggle();
+            bool closed=!panel.visible&&target.processIdentifier==fixturePID&&rememberedWindow&&rememberedField;
+            double deadline=CACurrentMediaTime()+.5;
+            while(finishing&&CACurrentMediaTime()<deadline)pump(.002);
+            pump(.075);
+            command(word?'w':'v');
+            bool certain=word?(mode==Done&&s.gate.phase==Issued):(mode==Hold&&s.gate.phase==Aborted&&
+                [notice isEqual:@"Possible background noise · Copy Last Transcript"]);
+            ok=ok&&closed&&front()&&synced&&certain&&!finishing&&!panel.visible&&opened==revealed&&[last isEqual:@"Okay."];
+            printf("Same transcript speech=%d closed=%d receiver=%d decision=%d kept=%d\n",word,closed,synced,certain,[last isEqual:@"Okay."]);
+            if(!ok)break;
+        }
+        command('u');
+    }
     for(unsigned k:{kVK_Option,kVK_RightOption}){
         command('h');
         optionFlags(k,NSEventModifierFlagOption,1.);

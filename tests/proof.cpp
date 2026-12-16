@@ -61,6 +61,24 @@ int main() {
     __CPROVER_assume(p <= Aborted && o <= Cancel);
     Gate g = {nondet_ull(), (Phase)p, nondet_uint()};
     Action a = {nondet_ull(), (Op)o, nondet_bool()};
+    {
+        unsigned strong=nondet_uint(),streak=nondet_uint();
+        Token bins=nondet_ull(),slots=nondet_ull();
+        claim(shortEnvelope(bins)==(bins>=12&&bins<=384));
+        claim(levelSound(strong,streak)==(strong<=2&&streak<=3));
+        bool spoken=nondet_bool(),corrected=nondet_bool(),exercise=nondet_bool(),text=nondet_bool(),steady=nondet_bool();
+        Change release=finishChoice(g,slots,spoken,corrected,exercise,text,steady);
+        bool ready=g.phase==Polish&&!g.pending;
+        claim(release.accepted==ready);
+        claim(release.state.token==g.token);
+        claim(!release.send||(ready&&release.state.phase==Issued));
+        claim(!ready||release.send||release.state.phase==Aborted);
+        claim(!ready||slots!=1||!spoken||corrected||exercise||!text||!steady||!release.send);
+        claim(!ready||release.send||(slots==1&&spoken&&text&&steady&&!exercise&&!corrected));
+        Change replay=finishChoice(release.state,slots,spoken,corrected,exercise,text,false);
+        claim(!ready||(!replay.accepted&&!replay.send));
+        claim(!ready||release.send||!permit(release.state,g.token,g.token,true,true,true,false,true,true));
+    }
     __CPROVER_assume(inv(g));
     {
     Press keypress={static_cast<Trigger>(nondet_uint()%5u),nondet_ull()};

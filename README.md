@@ -26,6 +26,8 @@ This builds, signs, installs and opens **/Applications/Yap C++.app**. Quit an ea
 | Return in the deck | Finish and insert at the destination caret. |
 | Escape in the deck | Cancel the take. |
 
+If a short, unedited recording sounds like steady background noise, Yap can hold the result and leave the field alone. A very quiet reply can look like noise. Choose **Copy Last Transcript** in the menu to recover it. This check uses changes in sound level on your Mac and skips typed or edited takes and Voice Check.
+
 When you finish, Yap checks the active window and field. It replaces the selection when possible. It never presses Return in the destination. If a field cannot confirm an insertion, check the field before using **Copy Last Transcript**. Yap won’t retry an uncertain write automatically.
 
 ## Recognition
