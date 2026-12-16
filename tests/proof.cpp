@@ -186,6 +186,13 @@ int main() {
     claim((route==CheckResult::Outside)==!assigned);
     claim((route==CheckResult::Score)==(assigned&&assigned==currentID&&line<50&&showing&&issued));
     claim(!assigned||assigned==currentID||route==CheckResult::Drop);
+    unsigned segment=nondet_uint();
+    bool validPair=nondet_bool(),recorded=nondet_bool();
+    bool compare=compareReading(assigned,currentID,line,segment,showing,validPair,recorded);
+    claim(!compare||(assigned&&assigned==currentID&&line<50));
+    claim(!compare||(!segment&&showing&&validPair&&!recorded));
+    claim(!compare||!compareReading(assigned,currentID,line,segment,showing,validPair,true));
+    claim(!assigned||assigned!=currentID||line>=50||segment||!showing||!validPair||recorded||compare);
     unsigned hits=nondet_uint(),run=nondet_uint();
     bool amb=nondet_bool(),tech=nondet_bool(),special=nondet_bool(),same=nondet_bool(),near=nondet_bool(),risk=nondet_bool();
     bool patch=patchAllowed(hits,run,same,near,amb,tech,special,risk);

@@ -39,11 +39,11 @@ make parakeet-check
 
 The first command downloads approximately 609 MB of [Parakeet Unified English Core ML files](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml) at a pinned revision, or reuses a verified FluidAudio installation. The second checks all 13 files offline. See [NVIDIA’s original model](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) and the linked conversion for their terms. Model weights are separate from the app.
 
-**Dictionary** keeps custom spellings and aliases on this Mac. Add one per line, such as `pine desk => PineDesk`. Imported terms can be reviewed before you save. **Voice Check** lets you read 50 short prompts at your own pace. It scores each stage of recognition without inserting the results into another app.
+**Dictionary** keeps custom spellings and aliases on this Mac. Add one per line, such as `pine desk => PineDesk`. Imported terms can be reviewed before you save. **Voice Check** lets you read 50 short prompts at your own pace. It scores each stage of recognition without inserting the results into another app. Choose **View Scores → Compare** to see which local model made fewer word errors on the same recordings. Apple’s fast recognizer can finish up to two seconds after the take. Ordinary dictation never waits for that comparison.
 
 ## Privacy
 
-- Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.
+- Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.
 - A bare Option press can start a short local buffer after 65 ms. A shortcut or click cancels that buffer. Recognition and optional streaming begin after the recording gesture is confirmed.
 - **Live OpenAI Corrections** is optional. Enabling it streams new speech and a fixed set of technical spellings to [OpenAI Realtime transcription](https://developers.openai.com/api/docs/guides/realtime-transcription/). Typed edits, personal dictionary entries, surrounding text and previous takes stay local. Spoken words are part of the audio. Leave this off for local-only dictation.
 - The optional connection can use an existing `OPENAI_API_KEY` item in the login keychain for the current account, or an environment value when launched with `YAP_OPENAI=1`. Yap saves only the preference and finishes without waiting for the network.

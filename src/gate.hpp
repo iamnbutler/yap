@@ -105,6 +105,9 @@ inline bool patchAllowed(unsigned hits,unsigned run,bool sameLetters,bool simila
     Token size=hits+1;
     return joinable(size,size,hits,run)&&anchored(size,size,hits,1);
 }
+inline bool compareReading(Token pin,Token source,unsigned prompt,unsigned index,bool visible,bool eligible,bool scored){
+    return pin!=0&&pin==source&&prompt<50&&index==0&&visible&&eligible&&!scored;
+}
 enum class CheckResult { Outside,Score,Drop };
 inline CheckResult review(Token pinned,Token take,unsigned id,bool shown,bool issued){
     if(!pinned)return CheckResult::Outside;

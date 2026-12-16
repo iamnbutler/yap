@@ -108,6 +108,10 @@ build/stability: tests/stability.mm src/parakeet.hpp src/limits.hpp | build
 stability: build/stability
 	bash tests/stability.sh "$<"
 native-check: app build/quality stability
+	@mkdir -p build/shots
+	@set -eu; work=$$(mktemp -d); trap 'test ! -f "$$work/voice.aiff" || unlink "$$work/voice.aiff"; rmdir "$$work"' EXIT; \
+	  say -v Samantha -r 185 -o "$$work/voice.aiff" 'Actually, that sounds pretty good to me.'; \
+	  YAP_NATIVE_TEST=1 "$(BIN)" --voice-pair "$$work/voice.aiff"
 	YAP_NATIVE_TEST=1 sh tests/replay.sh "$(BIN)"
 	YAP_NATIVE_TEST=1 bash tests/quality.sh build/quality
 

@@ -122,6 +122,27 @@ static void nativeRace(){
     Decoder unavailable={[](Token,unsigned,double)->void*{return nullptr;},nullptr,nullptr,nullptr};
     Engine e;
     std::vector<float> pcm(2000,.025f);
+    for(int i=0;i<6;++i){
+        e.preferred=i==4?&unavailable:&local;
+        assert(e.start(16000));auto t=e.session.gate.token;
+        e.feed(pcm);
+        void *handle=nullptr;
+        if(i==2)e.receive(t,0,"Apple","",1);
+        if(i==3)e.typed("kept");
+        e.seal();
+        assert(!e.receive(t-1,0,"stale","",5,&handle)&&!handle);
+        assert(e.receive(t,0,"Chosen.","",5,i==1?nullptr:&handle));
+        assert(e.session.issue());
+        assert(bool(handle)==(i==0||i==5));
+        auto txt=e.session.output();
+        assert(!e.receive(t,0,"Replace this","",1)&&e.session.output()==txt);
+        if(handle){
+            assert(streams==1);
+            speech_end(handle,i==5);
+            speech_drop(handle);
+        }
+        assert(!streams);
+    }
     for(int scenario=0;scenario<7;++scenario){
         e.preferred=scenario==0?&unavailable:&local;
         assert(e.start(16000));auto t=e.session.gate.token;

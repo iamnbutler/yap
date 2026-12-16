@@ -1,5 +1,5 @@
 #pragma once
-static int voiceCheckTests(){
+static int voiceCheckTests(NSString* audio=nil){
     auto fm=NSFileManager.defaultManager;
     auto scratch=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     if(![fm createDirectoryAtURL:scratch withIntermediateDirectories:NO attributes:@{NSFilePosixPermissions:@0700} error:nil])return 172;
@@ -51,6 +51,26 @@ static int voiceCheckTests(){
         voice::Study copy;
         if(!readings::decode(data,copy)||![readings::encode(copy)isEqual:data]||readings::decode(@"[1,-1,[]]",copy)||
             readings::decode(@"[1,0,[999]]",copy)||readings::decode(@"@",copy))return 180;
+        NSMutableArray *v1=[NSJSONSerialization JSONObjectWithData:[data dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingMutableContainers error:nil];
+        auto reencode=[&](){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:v1 options:0 error:nil] encoding:NSUTF8StringEncoding];};
+        v1[0]=@1;
+        for(NSMutableArray *r in v1[2])[r removeObjectsInRange:NSMakeRange(11,9)];
+        if(!readings::decode(reencode(),copy)||copy.total().reads!=1||copy.rows[0].sample.build)return 201;
+        v1[0]=@YES;
+        if(readings::decode(reencode(),copy))return 202;
+        v1[0]=@2;
+        if(readings::decode(reencode(),copy))return 202;
+        auto missing=form->study;
+        missing.rows[0].sample={20,1,0,400,32,121,22,1,38};
+        if(readings::decode(readings::encode(missing),copy))return 203;
+        missing.rows[0].sample={20,2,0,1100,32,221,20,1,0};
+        if(readings::decode(readings::encode(missing),copy))return 204;
+        {
+            auto wrong=readings::encode(form->study);
+            yap_result(s.gate.token,0,"stale comparison","",1);
+            pump(.01);
+            if(![readings::encode(form->study)isEqual:wrong]||readings::reference.take)return 214;
+        }
         [form forward:nil];start(true);s.edit("typed test",0);finish();pump(.04);
         if(!safe()||form->study.rows[1].state!=voice::State::Edited||form->study.total().reads!=1)return 181;
         [form forward:nil];start(true);discardTake();pump(.02);
@@ -77,13 +97,50 @@ static int voiceCheckTests(){
         start(true);if(!mockWords(string(voice::list[20].text)))return 193;
         finish();pump(.05);
         if(!safe()||form->study.total().delivered||!capture(@"voice-read"))return 194;
+        if(audio){
+            NSError *err=nil;
+            auto f=[[AVAudioFile alloc]initForReading:[NSURL fileURLWithPath:audio] error:&err];
+            if(!f||f.length<=0||f.length>480000)return 205;
+            auto pcm=[[AVAudioPCMBuffer alloc]initWithPCMFormat:f.processingFormat frameCapacity:AVAudioFrameCount(f.length)];
+            if(![f readIntoBuffer:pcm error:&err]||!pcm.floatChannelData)return 206;
+            [form chooseIndex:0];start(true);
+            auto readToken=practice;
+            if(!readToken||!local::ready||!live())return 207;
+            auto hz=f.processingFormat.sampleRate;
+            engine.tape.setRate(hz);
+            unsigned size=std::max(1u,unsigned(hz/100));
+            for(unsigned pos=0;pos<pcm.frameLength;pos+=size){
+                unsigned len=std::min(size,pcm.frameLength-pos);
+                receivePCM(readToken,{pcm.floatChannelData[0]+pos,len});pump(len/hz);
+            }
+            finish();
+            double until=CACurrentMediaTime()+4;
+            while(CACurrentMediaTime()<until&&(practice||readings::reference.take))pump(.01);
+            voice::Study recorded;
+            if(!safe()||!form->study.measured(0)||readings::reference.stream||!readings::decode(terms::read(file),recorded))return 208;
+            auto a=recorded.rows[0].sample;
+            printf("Voice pair version=%u model=%u dBFS=%d duration_ms=%u first_ms=%d stop_ms=%d apple_errors=%d apple_ms=%d\n",a.build,a.source,a.level?1-int(a.level):0,a.audio,a.first?int(a.first)-1:-1,a.finish?int(a.finish)-1:-1,a.apple?int(a.apple)-1:-1,a.elapsed?int(a.elapsed)-1:-1);
+            if(!a.build||a.source!=2||!a.level||!a.audio||!a.first||!a.finish||!a.apple||!a.elapsed||a.cloud)return 209;
+            auto original=readings::encode(recorded);
+            yap_result(readToken,0,"a later repeat","",1);pump(.02);
+            if(![terms::read(file) isEqual:original]||!safe())return 210;
+        }
         for(unsigned j=0;j<50;j++){
             auto phrase=voice::list[j];
-            form->study.rows[j]={voice::State::Read,voice::score(phrase,phrase.text,phrase.text,phrase.text)};
+            form->study.rows[j]={voice::State::Read,voice::score(phrase,phrase.text,phrase.text,phrase.text),
+                {20,2,0,3000,58,468,32,1u+(j%6==2),79}};
         }
         [form results:nil];
         if(form->study.total().reads!=50||!capture(@"voice-totals")||
            [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 195;
+        [form compareResults:nil];
+        if(!capture(@"voice-comparison")||![form.metrics.stringValue containsString:@"All pairs"]||
+           ![form.metrics.stringValue containsString:@"Apple 78 ms"]||
+           [form.metrics.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.metrics.bounds),2048)].height>NSHeight(form.metrics.bounds)+1)return 211;
+        if([form.privacy.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(form.privacy.bounds),2048)].height>NSHeight(form.privacy.bounds)+1)return 215;
+        if(!readings::decode(readings::encode(form->study),copy)||![readings::both(copy)isEqual:readings::both(form->study)])return 212;
+        copy.label(0,true);
+        if(![readings::paired(copy) containsString:@"Measured 49"])return 213;
         start(true);
         if(!safe()||!studyBlocked())return 197;
         [window close];

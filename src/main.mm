@@ -20,6 +20,7 @@ struct Timings {
     Token token=0;
     double start=0,order=0,display=0,mic=0,text=0,network=0,stop=0,hidden=0,final=0,handed=0;
     bool parakeet=false;
+    double energy=0;
 };
 static Timings takeClock,lastClock;
 static std::atomic<uint64_t> frameEpoch=0;
@@ -29,13 +30,16 @@ static std::atomic<double> firstUpdate=0;
 static Tape demoTape;
 static Session demoSession;
 static int previews=0, secondPreviews=0;
+static Token practice=0;
 static void changed();
 static void asset(bool);
+static void **sampleReading(Token,int,const string&,int);
 extern "C" void yap_installed(bool ok){dispatch_async(dispatch_get_main_queue(),^{asset(ok);});}
 extern "C" void yap_result(uint64_t t,int i,const char *s,const char *p,int status){
     string stable=s,tail=p;
     dispatch_async(dispatch_get_main_queue(),^{
-        if(engine.receive(t,i,stable,tail,status)){
+        void **comparison=(status==5||(status>0&&status<=3))?sampleReading(t,i,stable,status):nullptr;
+        if(engine.receive(t,i,stable,tail,status,comparison)){
             if(takeClock.token==t&&!takeClock.text&&(!stable.empty()||!tail.empty()))
                 takeClock.text=CACurrentMediaTime();
             if(status==1&&engine.streams.contains(i)){
@@ -46,7 +50,7 @@ extern "C" void yap_result(uint64_t t,int i,const char *s,const char *p,int stat
             if(testing){
                 if((!status||status==9)&&(!stable.empty()||!tail.empty())){++previews;if(i==2)++secondPreviews;}
             }
-            if(!testing||spokenFixture)changed();
+            if(!testing||spokenFixture||practice)changed();
         }
     });
 }
@@ -215,7 +219,6 @@ static double began=0,lastAudio=0;
 static unsigned viewID=0;
 static id rememberedWindow,rememberedField;
 static void discardTake();
-static Token practice=0;
 static bool studyActive();
 static bool studyBlocked();
 static void beganReading(Token);
@@ -912,6 +915,7 @@ static void receivePCM(Token t,std::span<const float> pcm){
     if(engine.session.gate.token!=t||engine.session.gate.phase!=Live)return;
     lastAudio=CACurrentMediaTime();
     if(takeClock.token==t&&!takeClock.mic)takeClock.mic=lastAudio;
+    if(t&&practice==t)for(float q:pcm)takeClock.energy+=double(q)*q;
     if(engine.feed(pcm) && live()){resetEditorOnSpeech();paint();}
     if(display)signal(engine.tape,lastAudio);
     static int shown=-1;
@@ -1537,10 +1541,10 @@ int main(int argc,const char **argv){
             return 0;
         }
         if(argc==2&&!strcmp(argv[1],"--voice-info"))return readings::inspect();
-        if(argc==2&&!strcmp(argv[1],"--voice-check")){
+        if((argc==2&&!strcmp(argv[1],"--voice-check"))||(argc==3&&!strcmp(argv[1],"--voice-pair"))){
             testing=true;[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];[NSApp finishLaunching];
             panelSetup();panel.alphaValue=0;
-            int code=voiceCheckTests();
+            int code=voiceCheckTests(argc==3?@(argv[2]):nil);
             if(code)printf("Voice Check failed %d\n",code);
             return code;
         }

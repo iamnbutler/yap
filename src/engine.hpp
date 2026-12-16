@@ -31,11 +31,13 @@ struct Engine {
             if(!fullStatus)(native?native->append:speech_push)(full,data,n);
         }
         void end(bool abort) {
-            speech_end(fast,abort);(native?native->end:speech_end)(full,abort);
+            if(fast)speech_end(fast,abort);
+            (native?native->end:speech_end)(full,abort);
         }
         void drop() {
             end(true);
-            speech_drop(fast);(native?native->release:speech_drop)(full);
+            if(fast)speech_drop(fast);
+            (native?native->release:speech_drop)(full);
         }
     };
     std::map<unsigned,Pair> streams;
@@ -94,7 +96,7 @@ struct Engine {
         tape.key();
         session.edit(std::move(s),tape.frames);
     }
-    bool receive(Token t,int slot,string stable,string tail,int status){
+    bool receive(Token t,int slot,string stable,string tail,int status,void** comparison=nullptr){
         if(t!=session.gate.token || !streams.contains(slot))return false;
         auto &pair=streams.at(slot);
         if(pair.native&&(status==0||status==1)&&!pair.fastStatus&&!pair.fullStatus&&unsigned(slot)<session.runs.size()&&session.edits.empty()){
@@ -126,6 +128,9 @@ struct Engine {
         if(error && unsigned(slot)<session.runs.size())text=session.runs[slot].value(false);
         if(pair.native&&decision==Full&&!text.empty())++nativeFinals;
         else if(unsigned(slot)<session.runs.size())session.runs[slot].support.clear();
+        if(comparison&&!*comparison&&pair.native&&decision==Full&&status==5&&!pair.fastStatus&&
+           session.gate.phase==Drain&&session.active<0&&slot==0&&session.runs.size()==1&&session.edits.empty())
+            *comparison=std::exchange(pair.fast,nullptr);
         pair.drop();streams.erase(slot);
         return session.hear(t,slot,std::move(text),"",true,error);
     }

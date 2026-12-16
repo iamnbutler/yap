@@ -5,11 +5,12 @@ static NSURL* location(){return [terms::location().URLByDeletingLastPathComponen
 static NSString *encode(const voice::Study &s){
     auto a=[NSMutableArray arrayWithCapacity:50];
     for(auto& r:s.rows){
-        auto v=r.score;
+        auto v=r.score;auto measure=r.sample;
         [a addObject:@[@(unsigned(r.state)),@(v.reads),@(v.words),@(v.base),@(v.local),@(v.delivered),
-            @(v.first),@(v.tail),@(v.exact),@(v.terms),@(v.named)]];
+            @(v.first),@(v.tail),@(v.exact),@(v.terms),@(v.named),
+            @(measure.build),@(measure.source),@(measure.cloud),@(measure.audio),@(measure.level),@(measure.first),@(measure.finish),@(measure.apple),@(measure.elapsed)]];
     }
-    auto b=[NSJSONSerialization dataWithJSONObject:@[@1,@(s.page),a] options:0 error:nil];
+    auto b=[NSJSONSerialization dataWithJSONObject:@[@2,@(s.page),a] options:0 error:nil];
     return [[NSString alloc]initWithData:b encoding:NSUTF8StringEncoding];
 }
 static bool decode(NSString *text,voice::Study &s){
@@ -18,23 +19,28 @@ static bool decode(NSString *text,voice::Study &s){
     id parsed=[NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if(![parsed isKindOfClass:NSArray.class]||[parsed count]!=3)return false;
     NSArray *top=parsed;
-    if(![top[0] isEqual:@1]||![top[1] isKindOfClass:NSNumber.class]||![top[2] isKindOfClass:NSArray.class]||[top[2] count]!=50)return false;
+    auto number=[](id x){return [x isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)x)!=CFBooleanGetTypeID();};
+    if(!number(top[0])||!number(top[1]))return false;
+    unsigned width=[top[0] isEqual:@2]?20:[top[0] isEqual:@1]?11:0;
+    if(!width||![top[2] isKindOfClass:NSArray.class]||[top[2] count]!=50)return false;
     voice::Study next;
     next.page=[top[1] unsignedIntValue];if(next.page>=50||[top[1] doubleValue]!=next.page)return false;
     NSArray *rows=top[2];
     for(unsigned k=0;k<50;k++){
         NSArray *r=rows[k];
-        if(![r isKindOfClass:NSArray.class]||r.count!=11)return false;
-        unsigned a[11];
-        for(unsigned j=0;j<11;j++){
-            if(![r[j] isKindOfClass:NSNumber.class]||[r[j] integerValue]<0||[r[j] doubleValue]>1000000||[r[j] doubleValue]!=[r[j] unsignedIntValue])return false;
+        if(![r isKindOfClass:NSArray.class]||r.count!=width)return false;
+        unsigned a[20]{};
+        for(unsigned j=0;j<width;j++){
+            if(!number(r[j])||[r[j] integerValue]<0||[r[j] doubleValue]>1000000||[r[j] doubleValue]!=[r[j] unsignedIntValue])return false;
             a[j]=[r[j] unsignedIntValue];
         }
         if(a[0]>unsigned(voice::State::Skipped)||a[1]>1||a[6]>1||a[7]>1||a[8]>1||a[9]>1||a[10]>a[9])return false;
         if(bool(a[1])!=(a[0]==1||a[0]==2))return false;
         if(a[1]&&(a[2]!=voice::tokens(voice::list[k].text).size()||a[9]!=!voice::list[k].term.empty()))return false;
         if(!a[1]&&std::any_of(a+2,a+11,[](auto v){return v!=0;}))return false;
-        next.rows[k]={static_cast<voice::State>(a[0]),{a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]}};
+        next.rows[k]={static_cast<voice::State>(a[0]),{a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]},
+            {a[11],a[12],a[13],a[14],a[15],a[16],a[17],a[18],a[19]}};
+        if(!next.rows[k].sample.valid(a[1]))return false;
     }
     s=next;return true;
 }
@@ -50,10 +56,59 @@ static NSString* report(const voice::Study& s){
     if(all.reads)[out appendFormat:@"\nFirst word misses %u    Last word misses %u\nExact sentences %u/%u    Exact names %u/%u",all.first,all.tail,all.exact,all.reads,all.named,all.terms];
     return out;
 }
+static NSString *paired(const voice::Study& s){
+    struct Row{unsigned n=0,words=0,apple=0,raw=0,final=0;};
+    Row table[6];
+    std::vector<unsigned> apple,native,level,first,finish;
+    unsigned observed=0,available=0,assisted=0,attempts=0,primary=0;
+    for(unsigned i=0;i<50;++i){
+        if(!s.measured(i))continue;
+        auto &r=s.rows[i];
+        auto m=r.sample;
+        if(!m.build)continue;
+        ++observed;
+        if(m.level)level.push_back(m.level-1);
+        if(m.first)first.push_back(m.first-1);
+        if(m.finish)finish.push_back(m.finish-1);
+        if(m.cloud)++attempts;
+        if(m.cloud>=2)++available;
+        if(m.cloud==3)++assisted;
+        if(m.source==2)++primary;
+        if(m.source!=2||!m.apple)continue;
+        apple.push_back(m.elapsed-1);native.push_back(m.finish-1);
+        for(unsigned k:{i/10,5u}){
+            auto &e=table[k];++e.n;
+            e.words+=r.score.words;e.apple+=m.apple-1;
+            e.raw+=r.score.base;e.final+=r.score.delivered;
+        }
+    }
+    auto median=[](auto& v,bool db=false)->NSString*{
+        if(v.empty())return @"—";
+        std::sort(v.begin(),v.end());
+        double p=(v[(v.size()-1)/2]+v[v.size()/2])*.5;
+        return [NSString stringWithFormat:db?@"−%.0f dBFS":@"%.0f ms",p];
+    };
+    auto out=[NSMutableString stringWithString:@"Same recording      Reads   Words   Apple   Parakeet   Final\n"];
+    for(int i=0;i<6;++i){
+        const auto &r=table[i];
+        const char* name=i==5?"All pairs":voice::groups[i].data();
+        if(!r.n)[out appendFormat:@"%-19s     —\n",name];
+        else [out appendFormat:@"%-19s %5u %7u %7u %10u %7u\n",name,r.n,r.words,r.apple,r.raw,r.final];
+    }
+    if(apple.size())[out appendFormat:@"\nMedian after stop    Apple %@    Parakeet %@\n",median(apple),median(native)];
+    else [out appendString:@"\nNo pairs yet. Read with Parakeet to compare.\n"];
+    [out appendFormat:@"\nMeasured %u    Parakeet %u    Paired %u\n",observed,primary,table[5].n];
+    [out appendFormat:@"Level %@    First result %@    Finish %@\n",median(level,true),median(first),median(finish)];
+    [out appendFormat:@"Cloud on %u    Draft received %u    Changed %u",attempts,available,assisted];
+    return out;
+}
+static NSString *both(const voice::Study& s){
+    return [NSString stringWithFormat:@"%@\n\n%@",report(s),paired(s)];
+}
 static int inspect(){
     voice::Study s;
     if(!decode(terms::read(location(),true),s))return 171;
-    printf("%s\n",report(s).UTF8String);return 0;
+    printf("%s\n",both(s).UTF8String);return 0;
 }
 }
 @interface VoiceWindow : NSWindowController<NSWindowDelegate>{
@@ -61,7 +116,7 @@ static int inspect(){
     voice::Study study;
     Token pendingTake;
     unsigned line;
-    bool summary;
+    bool summary,comparison;
 }
 @property(strong) NSURL *file;
 @property(copy) NSString *prior;
@@ -79,11 +134,13 @@ static int inspect(){
 @property(strong) NSButton *next;
 @property(strong) NSButton *showTotals;
 @property(strong) NSButton *record;
+@property(strong) NSButton *compare;
 @property(strong) NSButton *exportScores;
 @property(strong) NSButton *reset;
 @property BOOL failedSave;
 -(instancetype)initAt:(NSURL*)url;
 -(void)displayPrompt;
+-(void)persist;
 -(void)received:(NSString*)text;
 -(void)begin:(Token)take;
 -(void)interrupted:(NSString*)reason;
@@ -93,6 +150,79 @@ static int inspect(){
 static VoiceWindow *checkWindow;
 static bool studyActive(){return checkWindow&&checkWindow.window.visible;}
 static bool studyBlocked(){return studyActive()&&(checkWindow->summary||checkWindow.window.attachedSheet!=nil);}
+namespace readings {
+struct Reference {
+    Token take=0;
+    unsigned line=0,errors=0,elapsed=0;
+    bool posted=false,online=false;
+    double stop=0;
+    void *stream=nullptr;
+};
+static Reference reference;
+static void release(){
+    auto p=std::exchange(reference,Reference{});
+    if(p.stream){
+        speech_end(p.stream,true);
+        speech_drop(p.stream);
+    }
+}
+static unsigned milliseconds(double duration){
+    if(!std::isfinite(duration)||duration<0)return 0;
+    return 1+unsigned(lround(std::min(999.,duration)*1000.));
+}
+static void sampled(voice::Readout& row,const Session& s,const string& result){
+    auto &r=reference;
+    if(!row.score.reads||r.take!=s.gate.token||r.line>=50){release();return;}
+    auto &m=row.sample;
+    m.build=std::max(1,[NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] intValue]);
+    m.source=engine.nativeFinals?2:!s.runs.empty()?1:0;
+    m.cloud=r.online?1:0;
+    if(!s.runs.empty()&&!s.runs[0].follow.empty()){
+        auto plain=s;
+        for(auto &v:plain.runs)v.follow.clear();
+        m.cloud=plain.output()==result?2:3;
+    }
+    m.audio=unsigned(std::clamp(lround(engine.tape.seconds()*1000.),0l,1000000l));
+    if(engine.tape.frames&&takeClock.energy>0&&std::isfinite(takeClock.energy))
+        m.level=1+unsigned(std::clamp(lround(-10*std::log10(takeClock.energy/engine.tape.frames)),0l,120l));
+    if(takeClock.mic>0&&takeClock.text>0)m.first=milliseconds(takeClock.text-takeClock.mic);
+    m.finish=milliseconds(takeClock.final-takeClock.stop);
+    if(!m.finish){m={};release();return;}
+    if(m.source==2&&r.errors){
+        m.apple=r.errors;m.elapsed=r.elapsed;
+    }
+    if(m.source!=2||!r.stream||m.apple){release();return;}
+    r.posted=true;r.stop=takeClock.stop;
+    auto token=r.take;
+    later(2,^{if(reference.take==token)release();});
+}
+}
+static void **sampleReading(Token t,int i,const string& words,int status){
+    auto &r=readings::reference;
+    if(!r.take||r.take!=t||r.line>=50||!checkWindow)return nullptr;
+    auto &s=engine.session;
+    auto &row=checkWindow->study.rows[r.line];
+    bool first=!r.posted&&checkWindow->pendingTake==t&&practice==t&&checkWindow->study.page==r.line&&
+        s.gate.token==t&&s.gate.phase==Drain&&s.runs.size()==1&&!s.runs[0].typed&&s.edits.empty()&&takeClock.stop>0;
+    bool late=r.posted&&r.stream&&row.score.reads&&row.sample.source==2&&!row.sample.apple;
+    if(!compareReading(r.take,t,r.line,unsigned(i),studyActive(),first||late,r.errors))return nullptr;
+    if(status==5)return first?&r.stream:nullptr;
+    if(status==1){
+        double dt=CACurrentMediaTime()-(first?takeClock.stop:r.stop);
+        unsigned elapsed=readings::milliseconds(dt);
+        if(elapsed&&(!late||dt<=2)){
+            r.errors=1+voice::errors(voice::tokens(voice::list[r.line].text),voice::tokens(spoken(words)));
+            r.elapsed=elapsed;
+            if(late){
+                row.sample.apple=r.errors;row.sample.elapsed=elapsed;
+                [checkWindow persist];
+                [checkWindow displayPrompt];
+            }
+        }
+    }
+    if(late)readings::release();
+    return nullptr;
+}
 @implementation VoiceWindow
 -(instancetype)initAt:(NSURL*)url{
     auto w=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,626,416)
@@ -135,6 +265,7 @@ static bool studyBlocked(){return studyActive()&&(checkWindow->summary||checkWin
     self.showTotals=button(@"View Scores",@selector(results:),20,129);
     self.record=button(@"Record",@selector(recordNow:),367,116);
     self.next.keyEquivalent=@"\r";self.next.keyEquivalentModifierMask=0;
+    self.compare=button(@"Compare",@selector(compareResults:),340,128);
     self.exportScores=button(@"Copy Scores",@selector(copyTable:),483,120);
     self.reset=button(@"Reset Scores…",@selector(resetStudy:),184,138);
     self.metrics=label(NSMakeRect(24,91,579,308),mono(14),false);self.metrics.selectable=YES;
@@ -150,13 +281,14 @@ static bool studyBlocked(){return studyActive()&&(checkWindow->summary||checkWin
 -(void)displayPrompt{
     bool busy=pendingTake!=0;
     for(NSView *view in @[self.count,self.group,self.cue,self.headline,self.heard,self.progress,self.previous,self.record,self.next,self.omit,self.score])view.hidden=summary;
-    self.metrics.hidden=self.exportScores.hidden=self.reset.hidden=!summary;
+    self.metrics.hidden=self.compare.hidden=self.exportScores.hidden=self.reset.hidden=!summary;
     self.showTotals.title=summary?@"Back to Reading":@"View Scores";self.showTotals.enabled=!busy;
     auto i=study.page;
     auto &r=study.rows[i];
     if(summary){
-        self.metrics.stringValue=readings::report(study);
-        self.privacy.stringValue=@"Raw, Terms and Final count word errors on the same take. WER is the final word error rate. Rephrased, edited and skipped lines are excluded.";
+        self.metrics.stringValue=comparison?readings::paired(study):readings::report(study);
+        self.compare.title=comparison?@"Word Errors":@"Compare";
+        self.privacy.stringValue=comparison?@"Word errors on the same audio from Apple’s fast recognizer and Parakeet. Final includes corrections. Times and level are medians.":@"Raw, Terms and Final count word errors on the same take. WER is the final word error rate. Rephrased, edited and skipped lines are excluded.";
     }else{
         self.group.enabled=self.previous.enabled=self.next.enabled=!busy;
         self.previous.enabled=!busy&&i>0;
@@ -177,7 +309,7 @@ static bool studyBlocked(){return studyActive()&&(checkWindow->summary||checkWin
         else if(study.measured(i))self.score.stringValue=[NSString stringWithFormat:@"%u %@ in %u words   ·   Set WER %.1f%%",r.score.delivered,r.score.delivered==1?@"error":@"errors",r.score.words,100.*totals.delivered/totals.words];
         else self.score.stringValue=@"Tap Option to start and finish, or hold to talk.";
         auto path=follow::requested&&follow::credential.length?@"Speech goes to OpenAI.":@"Speech stays on this Mac.";
-        self.privacy.stringValue=[NSString stringWithFormat:@"Option records here while this window is open. %@\nOnly scores and progress are saved locally. Close to return to dictation.",path];
+        self.privacy.stringValue=[NSString stringWithFormat:@"Option records here while this window is open. %@\nSaves scores, level and timing on this Mac. Close to resume dictation.",path];
     }
     if(self.failedSave)self.privacy.stringValue=[NSString stringWithFormat:@"Cannot save progress. Copy your scores before quitting.\n%@",follow::requested&&follow::credential.length?@"Speech goes to OpenAI. Close to return to dictation.":@"Speech stays on this Mac. Close to return to dictation."];
 }
@@ -202,34 +334,39 @@ static bool studyBlocked(){return studyActive()&&(checkWindow->summary||checkWin
 -(void)label:(id)sender{
     if(!pendingTake&&study.label(study.page,self.omit.state==NSControlStateValueOn)){[self persist];[self displayPrompt];}
 }
--(void)results:(id)sender{if(!pendingTake){summary=!summary;[self displayPrompt];}}
+-(void)compareResults:(id)sender{if(summary&&!pendingTake){comparison=!comparison;[self displayPrompt];}}
+-(void)results:(id)sender{if(!pendingTake){comparison=false;summary=!summary;[self displayPrompt];}}
 -(void)copyTable:(id)sender{
-    auto p=NSPasteboard.generalPasteboard;[p clearContents];[p setString:readings::report(study) forType:NSPasteboardTypeString];
+    auto p=NSPasteboard.generalPasteboard;[p clearContents];[p setString:readings::both(study) forType:NSPasteboardTypeString];
 }
 -(void)resetStudy:(id)sender{
     auto alert=[NSAlert new];alert.messageText=@"Reset all 50 scores?";alert.informativeText=@"This removes the local scores and returns to the first line.";
     [alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Reset"];
     [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
         if(response!=NSAlertSecondButtonReturn||pendingTake)return;
-        study={};summary=false;[self chooseIndex:0];
+        readings::release();study={};summary=false;[self chooseIndex:0];
     }];
 }
 -(void)begin:(Token)t{
+    readings::release();
     pendingTake=t;line=study.page;summary=false;
+    auto &r=readings::reference;r.take=t;r.line=line;r.online=follow::active();
     self.heard.stringValue=@"Listening…";[self displayPrompt];
 }
 -(void)received:(NSString*)text{
     auto &s=engine.session;
     if(pendingTake!=s.gate.token||line!=study.page||line>=50)return;
-    study.receive(line,s,utf(text));pendingTake=0;
+    auto words=utf(text);
+    study.receive(line,s,words);pendingTake=0;
+    readings::sampled(study.rows[line],s,words);
     self.heard.stringValue=text.length?text:@"No words detected. Try the same line again.";
     [self persist];[self displayPrompt];
 }
 -(void)interrupted:(NSString*)reason{
-    pendingTake=0;self.heard.stringValue=reason;[self displayPrompt];
+    readings::release();pendingTake=0;self.heard.stringValue=reason;[self displayPrompt];
 }
 -(void)windowWillClose:(NSNotification*)n{
-    interruptOption();
+    readings::release();interruptOption();
     if(pendingTake)discardTake();
     self.heard.stringValue=@"";
 }
