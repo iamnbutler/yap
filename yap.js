@@ -16,7 +16,7 @@ for (const control of controls) {
 document.querySelector("figcaption").hidden = false
 
 async function release(path) {
-  const response = await fetch("https://api.github.com/repos/iamnbutler/yap-cpp/releases" + path, {
+  const response = await fetch("https://api.github.com/repos/iamnbutler/yap/releases" + path, {
     credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(5000)
   })
   if (response.ok) return response.json()
@@ -34,11 +34,11 @@ async function offerMacBuild() {
   const name = names.find(n => latest.assets.some(a => a.name === n && a.state === "uploaded" && a.size > 0))
   if (!name) return
   const link = document.querySelector("#download")
-  link.href = "https://github.com/iamnbutler/yap-cpp/releases/download/" + latest.tag_name + "/" + name
+  link.href = "https://github.com/iamnbutler/yap/releases/download/" + latest.tag_name + "/" + name
   link.querySelector("span").textContent = "Download for Mac"
   document.querySelector("#requirements").textContent = "v" + version + "  ·  macOS 26+  ·  Apple silicon"
   document.querySelector("#guide span").textContent = "Setup guide"
   document.querySelector("#install-title").textContent = "Install Yap on your Mac"
-  document.querySelector("#install").textContent = "Open the downloaded disk image and drag Yap C++ into Applications. Eject the disk image, then open Yap C++ from Applications."
+  document.querySelector("#install").textContent = "Open the downloaded disk image and drag Yap into Applications. Eject the disk image, then open Yap from Applications."
 }
 offerMacBuild().catch(() => {})
