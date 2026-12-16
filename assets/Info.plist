@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.yap.cpp</string>
+<key>CFBundleName</key><string>Yap C++</string>
+<key>CFBundleDisplayName</key><string>Yap C++</string>
+<key>CFBundleExecutable</key><string>yap-cpp</string>
+<key>CFBundleIconFile</key><string>Yap.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>0.14.0</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Yap uses the microphone during dictation. Speech is processed on this Mac and also sent to OpenAI if you enable Live OpenAI Corrections.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Show your words as you speak on this Mac.</string>
+</dict></plist>

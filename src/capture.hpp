@@ -1,0 +1,101 @@
+#pragma once
+#include "ingress.hpp"
+static std::shared_ptr<Ingress<>> mic;
+static AVAudioEngine *device;
+static dispatch_queue_t captureQueue(){
+    static auto q=dispatch_queue_create("Yap capture",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
+    return q;
+}
+static void fail(NSString *);
+static void receivePCM(Token,std::span<const float>);
+static bool drainAudio(const std::shared_ptr<Ingress<>>& p){
+    auto t=engine.session.gate.token;
+    return p->drain([&](std::span<const float> x){
+        if(engine.tape.frames==0){
+            auto hz=p->hz.load(std::memory_order_acquire);
+            if(hz!=engine.tape.hz)engine.tape.setRate(hz);
+        }
+        receivePCM(t,x);
+    });
+}
+static bool stopAudio(bool flush=false){
+    if(!mic)return true;
+    auto p=std::exchange(mic,{});
+    p->seal();
+    audio=nil;
+    dispatch_async(captureQueue(),^{
+        @autoreleasepool{
+            [device stop];device=nil;
+        }
+    });
+    return !flush||drainAudio(p);
+}
+static auto receiver(const std::shared_ptr<Ingress<>>& inlet){
+    auto p=inlet;
+    return ^OSStatus(const AudioTimeStamp *,AVAudioFrameCount n,const AudioBufferList *pcm) noexcept __attribute__((nonblocking)) {
+        const float *samples=nullptr;
+        if(pcm&&pcm->mNumberBuffers){
+            const auto &b=pcm->mBuffers[0];
+            if(b.mNumberChannels==1&&b.mDataByteSize/sizeof(float)>=n)samples=static_cast<const float*>(b.mData);
+        }
+        p->push(samples,n);
+        return noErr;
+    };
+}
+static AVAudioSinkNode *makeSink(const std::shared_ptr<Ingress<>>& p){
+    auto block=receiver(p);
+    if(@available(macOS 27.0,*))return [[AVAudioSinkNode alloc]initWithRealtimeSafeReceiverBlock:block];
+    return [[AVAudioSinkNode alloc]initWithReceiverBlock:block];
+}
+static void openAudio(Token token){
+    auto p=std::make_shared<Ingress<>>();
+    mic=p;
+    lastAudio=CACurrentMediaTime();
+    dispatch_async(captureQueue(),^{
+        @autoreleasepool{
+            if(p->ended())return;
+            NSString *why=@"Couldn’t start the microphone";
+            AVAudioEngine *e=nil;
+            for(int attempt=0;attempt<2;attempt++){
+                if(p->ended()||p->head.load(std::memory_order_acquire))break;
+                @try{
+                    e=[AVAudioEngine new];
+                    auto input=e.inputNode;
+                    auto fmt=[input outputFormatForBus:0];
+                    auto hz=fmt.sampleRate;
+                    if(!fmt.channelCount||!(hz>=8000&&hz<=384000)||fmt.commonFormat!=AVAudioPCMFormatFloat32||fmt.interleaved||hz!=[input inputFormatForBus:0].sampleRate){
+                        why=@"No usable microphone · Check Sound settings";break;
+                    }
+                    if(p->ended())return;
+                    p->hz.store(hz,std::memory_order_release);
+                    if(!attempt){
+                        auto sink=makeSink(p);
+                        [e attachNode:sink];
+                        [e connect:input to:sink format:fmt];
+                    }else{
+                        [input installTapOnBus:0 bufferSize:512 format:fmt block:^(AVAudioPCMBuffer *buffer,AVAudioTime *){
+                            auto data=buffer.floatChannelData;
+                            p->push(data?data[0]:nullptr,buffer.frameLength);
+                        }];
+                    }
+                    if(p->ended())return;
+                    NSError *error=nil;
+                    if([e startAndReturnError:&error]){
+                        if(p->ended()){[e stop];return;}
+                        device=e;
+                        dispatch_async(dispatch_get_main_queue(),^{
+                            if(mic==p&&(priming||(live()&&engine.session.gate.token==token)))audio=e;
+                        });
+                        return;
+                    }
+                }@catch(NSException *exception){why=@"Microphone changed · Start again";}
+                [e stop];e=nil;
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(mic!=p)return;
+                if(priming){priming=false;stopAudio();return;}
+                if(live()&&engine.session.gate.token==token)fail(why);
+            });
+        }
+    });
+}
