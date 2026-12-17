@@ -37,7 +37,7 @@ The result in `dist/vX.Y.Z/` contains exactly three files.
 
 The independent check uses the pinned Ed25519 public key, validates Apple tickets and signatures and mounts the image read-only. Negative controls change the feed and image and recompute their checksums. Only generated input is used for automated dictation tests. These checks cannot grant microphone or Accessibility permissions or certify what a third-party editor displays.
 
-For an end-to-end rehearsal, run `make update-rehearsal` on the signing Mac in a fresh test account with no existing public Yap settings or cache. This uses disposable copies in the build directory. It checks discovery and the current version against the exact signed feed. For installation it re-signs a local copy of the feed with a loopback download URL and serves the original stapled disk image. The test verifies that quitting the older copy installs the expected executable without relaunching.
+For an end-to-end rehearsal, run `make update-rehearsal` on the signing Mac in a fresh test account with no existing public Yap settings or cache. It uses disposable copies in the build directory and two local servers to simulate GitHub’s download redirects. It checks discovery and the current version against the exact signed feed. For installation it re-signs a local copy of the feed with a loopback download URL. Sparkle must reject a damaged disk image and a wrong enclosure signature while leaving the previous app intact. The original stapled image must then install on quit without relaunching. The test compares every installed file and symbolic link with the signed build.
 
 ## Stage and publish
 
@@ -49,6 +49,8 @@ gh workflow run release.yml --repo iamnbutler/yap --ref main -f publish=false
 ```
 
 Use `make draft-check` to check an existing draft locally. The [Release Yap workflow](https://github.com/iamnbutler/yap/actions/workflows/release.yml) defaults to verification only. The macOS runner retrieves the draft directly from GitHub, checks the signed feed and archive, validates the mounted app and records the exact draft and asset identities.
+
+GitHub [only lists drafts for callers with push access](https://docs.github.com/en/rest/releases/releases#list-releases). The verification job therefore needs `contents: write` on the built-in repository token even when publication is off. It runs only on manual dispatch on this repository’s main branch and reads release data. A separate job performs publication.
 
 **Only when ready to publish**, run the workflow with publication enabled.
 

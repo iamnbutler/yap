@@ -83,7 +83,8 @@ static void guards(){
     return YES;
 }
 -(void)updater:(SPUUpdater *)u didAbortWithError:(NSError *)error{
-    fprintf(stderr,"Sparkle %s %ld\n",error.domain.UTF8String,(long)error.code);
+    for (int n=0;error&&n<8;n++,error=error.userInfo[NSUnderlyingErrorKey])
+        fprintf(stderr,"Sparkle %s %ld\n",error.domain.UTF8String,(long)error.code);
     result(45,"updater error");
 }
 -(BOOL)updaterShouldRelaunchApplication:(SPUUpdater *)u{return is(@"guards")&&[super updaterShouldRelaunchApplication:u];}

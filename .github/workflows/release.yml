@@ -8,8 +8,7 @@ on:
         default: false
         required: true
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: yap-distribution
@@ -18,6 +17,8 @@ concurrency:
 jobs:
   verify:
     if: github.repository == 'iamnbutler/yap' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     runs-on: macos-26
     timeout-minutes: 15
     outputs:
