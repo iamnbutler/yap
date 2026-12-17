@@ -108,6 +108,40 @@ static int revisionCheck(){
            s.output()!=row.expected||!s.issue()||s.issue())return 190;
         hide();
     }
+    unsigned appends=0;
+    for(bool edge:{false,true})for(bool keys:{false,true})for(bool moving:{false,true})
+      for(int delay:{0,1,2,3})@autoreleasepool{
+        if(!engine.start(16000)||s.voice(0)!=0)return 261;
+        auto t=s.gate.token;
+        mode=Rec;manual=false;
+        string first=edge?"The blue":"The blue ribbon is ready";
+        string partial=moving?"The blue ribbon is ready for the morning and the yellow ribbon is ready for the":
+            "The blue ribbon is ready for the morning and the yellow ribbon is";
+        string complete="The blue ribbon is ready for the morning and the yellow ribbon is ready for the evening.";
+        if(!s.hear(t,0,"",first,false))return 262;
+        syncEditor();
+        writer.selectedRange=NSMakeRange(4,4);
+        for(NSString *word in keys?@[@"g",@"r",@"e",@"e",@"n"]:@[@"green"])
+            [writer insertText:word replacementRange:NSMakeRange(NSNotFound,0)];
+        if(s.active!=0||s.edits.size()!=1||s.edits[0].literal!="green")return 263;
+        if(!s.hear(t,0,"",partial,false))return 264;
+        syncEditor();
+        if(delay==0){if(!s.hear(t,0,complete,"",true))return 265;syncEditor();}
+        writer.selectedRange=NSMakeRange(writer.string.length,0);
+        for(NSString *word in keys?@[@" ",@"I",@"t",@"'",@"s",@" ",@"d",@"o",@"n",@"e",@"."]:@[@" It's done."]){
+            [writer insertText:word replacementRange:NSMakeRange(NSNotFound,0)];
+            if(delay==1&&!s.runs[0].final){if(!s.hear(t,0,complete,"",true))return 266;syncEditor();}
+        }
+        if(delay==2&&!s.hear(t,0,complete,"",true))return 267;
+        engine.seal();
+        if(delay==3&&(s.issue()||!s.hear(t,0,complete,"",true)))return 268;
+        if(!s.issue()||s.issue()||s.edits.size()!=1||s.runs.size()!=2||!s.runs[1].typed||
+           s.output()!="The green ribbon is ready for the morning and the yellow ribbon is ready for the evening It's done."){
+            printf("pending append failed edge=%d keys=%d growing=%d delay=%d edits=%zu runs=%zu\n",edge,keys,moving,delay,s.edits.size(),s.runs.size());return 269;
+        }
+        ++appends;hide();
+    }
+    printf("%u corrected drafts with trailing typing and late finals passed\n",appends);
     printf("%zu editor replacements preserved the rest of the sentence\n",std::size(lastWords));
     printf("%d authored revisions plus insertion, marked commit, marked cancel and mismatched notification passed\n",tests);
     return tests==144?0:134;

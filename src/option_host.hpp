@@ -39,7 +39,7 @@ static void optionAction(bool valid,bool released,unsigned age,double release=0)
             if(priming&&mic&&mic->head.load(std::memory_order_acquire)){
                 start(true,true,down);
                 if(live())finish(release);
-            }
+            }else diagnostics::begin(CACurrentMediaTime(),true,down,-1,true,priming,false);
             break;
         case Effect::Send:finish(release);break;
         case Effect::Cancel:discardTake();break;
@@ -85,7 +85,7 @@ static void beginOption(double stamp){
         if(!demo&&!live()&&!requesting&&!opening&&!finishing&&!stopping&&!mic&&
            g.token==engine.session.gate.token&&g.token!=~0ULL&&
            [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]==AVAuthorizationStatusAuthorized){
-            priming=true;
+            recovery::interrupt();priming=true;
             openAudio(g.token+1);
         }
     });
@@ -115,6 +115,7 @@ static void optionFlags(unsigned key,NSEventModifierFlags mods,double timestamp)
     optionAction(valid,true,ms,timestamp);
 }
 static void optionEvent(NSEvent *event){
+    if(updateExiting)return;
     if(!live()&&dictionaryWindow&&(dictionaryWindow.window.keyWindow||dictionaryWindow.window.attachedSheet)){
         if(gesture.held)interruptOption();
         return;

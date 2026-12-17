@@ -2,6 +2,8 @@
 #include "ingress.hpp"
 static std::shared_ptr<Ingress<>> mic;
 static AVAudioEngine *device;
+static double captureBegan;
+static int captureAttempt;
 static dispatch_queue_t captureQueue(){
     static auto q=dispatch_queue_create("Yap capture",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
     return q;
@@ -15,20 +17,31 @@ static bool drainAudio(const std::shared_ptr<Ingress<>>& p){
             auto hz=p->hz.load(std::memory_order_acquire);
             if(hz!=engine.tape.hz)engine.tape.setRate(hz);
         }
+        recovery::append(x,p->hz.load());
         receivePCM(t,x,p.get());
     });
 }
 static bool stopAudio(bool flush=false){
-    if(!mic)return true;
+    if(!mic){recovery::stop(false);return true;}
     auto p=std::exchange(mic,{});
     p->seal();
-    audio=nil;
+    if(!priming&&takeClock.token&&diagnostics::current.id>0){
+        if(captureBegan){
+            diagnostics::current.sinkAttempt=captureAttempt;
+            diagnostics::current.captureStartedMs=diagnostics::ms(takeClock.start,captureBegan);
+            diagnostics::current.keyToCaptureMs=diagnostics::ms(takeClock.key,captureBegan);
+        }
+        auto h=p->head.load();
+        diagnostics::current.spillCount=!!(h&spill);diagnostics::current.capturedFrames=h&indexMask;
+    }
+    captureBegan=0;audio=nil;
     dispatch_async(captureQueue(),^{
         @autoreleasepool{
             [device stop];device=nil;
         }
     });
-    return !flush||drainAudio(p);
+    bool ok=!flush||drainAudio(p);
+    recovery::stop(flush&&ok);return ok;
 }
 static auto receiver(const std::shared_ptr<Ingress<>>& inlet){
     auto p=inlet;
@@ -84,9 +97,12 @@ static void openAudio(Token token){
                     NSError *error=nil;
                     if([e startAndReturnError:&error]){
                         if(p->ended()){[e stop];return;}
-                        device=e;
+                        device=e;double began=CACurrentMediaTime();
                         dispatch_async(dispatch_get_main_queue(),^{
-                            if(mic==p&&(priming||(live()&&engine.session.gate.token==token)))audio=e;
+                            if(mic==p&&(priming||(live()&&engine.session.gate.token==token))){
+                                audio=e;
+                                captureBegan=began;captureAttempt=attempt+1;
+                            }
                         });
                         return;
                     }
@@ -96,7 +112,7 @@ static void openAudio(Token token){
             dispatch_async(dispatch_get_main_queue(),^{
                 if(mic!=p)return;
                 if(priming){priming=false;stopAudio();return;}
-                if(live()&&engine.session.gate.token==token)fail(why);
+                if(live()&&engine.session.gate.token==token){diagnostics::current.result=diagnostics::CaptureFailure;fail(why);}
             });
         }
     });

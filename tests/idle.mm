@@ -14,8 +14,8 @@ int main(int argc,const char **argv){
     @autoreleasepool{
         int n=argc>1?atoi(argv[1]):60;
         if(n<5||n>3600)return 2;
-        NSString *path=@"/Applications/Yap C++.app";
-        auto list=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"dev.yap.cpp"];
+        NSString *path=@"/Applications/Yap.app";
+        auto list=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.iamnbutler.yap"];
         pid_t pid=0;
         for(NSRunningApplication *app in list)if([app.bundleURL.path isEqual:path]){
             if(pid)return 3;

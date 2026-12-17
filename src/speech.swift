@@ -13,7 +13,7 @@ private final class Stream: @unchecked Sendable {
             do {
                 guard let loc=await SpeechTranscriber.supportedLocale(equivalentTo:.current), SpeechTranscriber.isAvailable else { throw Fault.unsupported }
                 let model=SpeechTranscriber(locale:loc,transcriptionOptions:[],reportingOptions:fast ? [.volatileResults,.fastResults] : [],attributeOptions:[])
-                if await AssetInventory.status(forModules:[model]) != .installed { _ = try await AssetInventory.reserve(locale:loc) }
+                if i != -777, (await AssetInventory.status(forModules:[model]) != .installed) { _ = try await AssetInventory.reserve(locale:loc) }
                 guard await AssetInventory.status(forModules:[model]) == .installed else {throw Fault.install}
                 guard let src=AVAudioFormat(standardFormatWithSampleRate:hz,channels:1),
                       let dst=await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:[model],considering:src),
@@ -35,22 +35,20 @@ private final class Stream: @unchecked Sendable {
                     return stable
                 }
                 do {
+                    let accept: (AVAudioPCMBuffer,Bool) -> Bool = { buffer,_ in
+                        if Task.isCancelled {return false}
+                        if buffer.frameLength==0 {return true}
+                        if case .enqueued = sink.yield(AnalyzerInput(buffer:buffer)){return true}
+                        return false
+                    }
                     for await chunk in samples {
                         try Task.checkCancellation()
-                        let n=chunk.count
-                        guard let b=AVAudioPCMBuffer(pcmFormat:src,frameCapacity:AVAudioFrameCount(n)),
-                              let o=AVAudioPCMBuffer(pcmFormat:dst,frameCapacity:AVAudioFrameCount(ceil(Double(n)*dst.sampleRate/hz))+64) else {throw Fault.audio}
-                        b.frameLength=b.frameCapacity
-                        chunk.withUnsafeBufferPointer { b.floatChannelData![0].update(from:$0.baseAddress!,count:n) }
-                        nonisolated(unsafe) var sent=false
-                        var error:NSError?
-                        convert.convert(to:o,error:&error){ _, flag in
-                            if sent {flag.pointee = .noDataNow;return nil}
-                            sent=true;flag.pointee = .haveData;return b
-                        }
-                        if let error {throw error}
-                        if o.frameLength>0 {sink.yield(AnalyzerInput(buffer:o))}
+                        if chunk.isEmpty {continue}
+                        guard let count=UInt32(exactly:chunk.count),
+                              chunk.withUnsafeBufferPointer({ yap_convert(convert,$0.baseAddress,count,accept) }) else {throw Fault.audio}
                     }
+                    try Task.checkCancellation()
+                    guard yap_convert(convert,nil,0,accept) else {throw Fault.audio}
                     try Task.checkCancellation()
                     sink.finish()
                     try await analyzer.finalizeAndFinishThroughEndOfInput()

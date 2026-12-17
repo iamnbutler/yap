@@ -317,7 +317,7 @@ static void signTests(){
         speech_push,speech_end,speech_drop
     };
     Engine e;
-    std::vector<float> x(1024,.02f);
+    std::vector<float> x(1920,.02f);std::fill_n(x.begin(),640,0.f);
     string raw="Use C for the build", plus="Use C++ for the build";
     for(auto v:{"Use C# for this build","Use the letter C for this build","We use C sharp for this build","C plus another thing",
         "Spell C exactly for this build","Compile src/C.mm for this build","Use \"C for the build\"","C++ for this build","We use USB-C for that","C"}){
@@ -379,7 +379,7 @@ static void nativeRace(){
     };
     Decoder unavailable={[](Token,unsigned,double)->void*{return nullptr;},nullptr,nullptr,nullptr};
     Engine e;
-    std::vector<float> pcm(2000,.025f);
+    std::vector<float> pcm(2000,.025f);std::fill_n(pcm.begin(),640,0.f);
     for(int i=0;i<6;++i){
         e.preferred=i==4?&unavailable:&local;
         assert(e.start(16000));auto t=e.session.gate.token;
@@ -457,7 +457,7 @@ static void nativeRace(){
 }
 static void race(){
     Engine e;
-    std::vector<float> silence(48000,0),word(12000,.025f);
+    std::vector<float> silence(48000,0),word(12000,.025f);std::fill_n(word.begin(),1920,0.f);
     assert(e.start(48000));
     auto token=e.session.gate.token;
     e.feed(silence);
@@ -724,6 +724,45 @@ static void optionTests(){
     }
     puts("Option tap, hold, interruptions and prior releases passed 5280 combinations");
 }
+#include "switch_test.hpp"
+static void keyNoise(){
+    unsigned cases=0;
+    for(unsigned rate:{8000,16000,22050,44100,48000,96000})for(unsigned i=0;i<32;++i){
+        Engine e;
+        e.relay=[](Token,unsigned,double,const float*,int){assert(false);};
+        auto noise=[&](unsigned k,unsigned ms){
+            auto x=switches(rate,k,ms);
+            for(size_t j=0;j<x.size();j+=367)
+                assert(!e.feed(std::span(x).subspan(j,std::min<size_t>(367,x.size()-j))));
+            assert(!streams&&e.streams.empty()&&!e.tape.firstGate&&e.session.active==-1);
+        };
+        assert(e.start(rate));auto &s=e.session;
+        noise(i,i==31?4100:54+i*19);
+        e.seal();
+        assert(s.output().empty()&&s.issue()&&!e.receive(s.gate.token,0,"Yeah.","",5));
+        assert(e.start(rate));
+        int j=s.voice(0);
+        assert(j==0&&s.hear(s.gate.token,j,"","Find a better place",false));
+        string literal;
+        for(char c:string("? etc")){
+            literal+=c;e.typed(literal);
+            noise(i+unsigned(c),81+i*8);
+            assert(s.runs.size()==2&&e.tape.typing&&s.output(false)=="Find a better place"+literal);
+        }
+        e.seal();
+        assert(s.hear(s.gate.token,j,"Find a better place?","",true));
+        assert(s.output()=="Find a better place? etc"&&s.issue()&&!s.issue());
+        ++cases;
+    }
+    Session s;assert(s.start());s.edit("e",0);
+    for(char c:string("tc")){
+        auto v=s.voice(1);assert(v>=0&&s.closeVoice()==v);
+        assert(s.hear(s.gate.token,v,"","",true));
+        s.edit(string(1,c),2);
+    }
+    assert(s.output()=="etc"&&s.output(false)=="etc");
+    printf("%u switch-noise cases on opening and between typed letters, no decoder or relay, empty segment and late punctuation passed\n",cases);
+}
 static void quietReturn(){
     for(unsigned x=0;x<4096;++x){
         bool adjacent=false;
@@ -914,7 +953,7 @@ int main(){
     productSpaces();
     wordUses();
     lexiconTests();
-    quietReturn();
+    quietReturn();keyNoise();
     optionTests();
     ingress();
     corrections();

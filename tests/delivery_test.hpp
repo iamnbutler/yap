@@ -94,7 +94,7 @@ static int fixture(){
     return untouched&&edits&&typed&&released?0:1;
 }
 static int deliveryTest(){
-    if(!AXIsProcessTrusted()){puts("Enable control access for Yap C++ to run this test");return 22;}
+    if(!AXIsProcessTrusted()){puts("Enable control access for Yap to run this test");return 22;}
     testing=true;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [NSApp finishLaunching];panelSetup();panel.alphaValue=underlay.alphaValue=0;

@@ -126,7 +126,7 @@ struct Spectra {
 static NSURL *directory(NSURL *home=NSFileManager.defaultManager.homeDirectoryForCurrentUser){
     auto fm=NSFileManager.defaultManager;
     auto base=[home URLByAppendingPathComponent:@"Library/Application Support" isDirectory:YES];
-    auto local=[base URLByAppendingPathComponent:@"Yap C++/Models/parakeet-unified-en-0.6b" isDirectory:YES];
+    auto local=[base URLByAppendingPathComponent:@"com.iamnbutler.yap/Models/parakeet-unified-en-0.6b" isDirectory:YES];
     if([fm fileExistsAtPath:local.path])return local;
     return [base URLByAppendingPathComponent:@"FluidAudio/Models/parakeet-unified-en-0.6b" isDirectory:YES];
 }

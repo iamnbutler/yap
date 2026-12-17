@@ -125,11 +125,13 @@ static NSString *paired(const voice::Study& s){
 static NSString *both(const voice::Study& s){
     return [NSString stringWithFormat:@"%@\n\n%@",report(s),paired(s)];
 }
+#if !YAP_DISTRIBUTION
 static int inspect(){
     voice::Study s;
     if(!decode(terms::read(location(),true),s))return 171;
     printf("%s\n",both(s).UTF8String);return 0;
 }
+#endif
 }
 @interface VoiceWindow : NSWindowController<NSWindowDelegate>{
 @public

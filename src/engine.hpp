@@ -43,10 +43,11 @@ struct Engine {
     std::map<unsigned,Pair> streams;
     std::vector<float> staging;
     int fault=0;
+    unsigned fullWins=0,quickWins=0,failedSegments=0,createFallback=0;
     unsigned nativeFinals=0,nativeOpens=0;
     bool start(double rate){
         if(!session.start())return false;
-        tape.reset(rate); staging.clear(); fault=0;nativeFinals=nativeOpens=0;
+        tape.reset(rate);tape.waiting=true; staging.clear(); fault=0;fullWins=quickWins=failedSegments=createFallback=0;nativeFinals=nativeOpens=0;
         return true;
     }
     void flush(){
@@ -80,6 +81,7 @@ struct Engine {
                 auto t=session.gate.token;
                 auto full=preferred?preferred->create(t,slot,tape.hz):nullptr;
                 auto native=full?preferred:nullptr;
+                if(preferred&&!full)++createFallback;
                 if(!full)full=speech_begin(t,slot,tape.hz,false);
                 else ++nativeOpens;
                 streams.emplace(slot,Pair{speech_begin(t,slot,tape.hz,true),full,0,0,{},{},native,false});
@@ -145,6 +147,7 @@ struct Engine {
         auto decision=decide(pair.fastStatus,pair.fullStatus,!pair.fastText.empty(),!pair.fullText.empty(),status==8);
         if(decision==Wait)return true;
         bool error=decision==Failed;
+        fullWins+=decision==Full;quickWins+=decision==Quick;failedSegments+=error;
         if(error)fault=pair.fastStatus==3||pair.fullStatus==3?3:2;
         string text=decision==Full?pair.fullText:pair.fastText;
         if(error && unsigned(slot)<session.runs.size())text=session.runs[slot].value(false);

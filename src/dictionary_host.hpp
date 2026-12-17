@@ -6,7 +6,7 @@
 namespace terms {
 static NSURL *location(){
     auto base=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    return [[base URLByAppendingPathComponent:@"Yap C++" isDirectory:YES] URLByAppendingPathComponent:@"Dictionary.txt"];
+    return [[base URLByAppendingPathComponent:@"com.iamnbutler.yap" isDirectory:YES] URLByAppendingPathComponent:@"Dictionary.txt"];
 }
 static NSString *read(NSURL *file,bool missing=false,size_t limit=65536){
     if(!file.fileURL)return nil;

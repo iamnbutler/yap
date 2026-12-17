@@ -1,0 +1,50 @@
+name: Release Yap
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this verified draft as the latest stable release
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yap-distribution
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'iamnbutler/yap' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      seal: ${{ steps.release.outputs.seal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the draft, Ed25519 signatures, Apple tickets and mounted application
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -B release/github.py check
+  publish:
+    needs: verify
+    if: inputs.publish && needs.verify.outputs.seal != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Promote only the same draft and verify first-party download URLs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_DRAFT: ${{ needs.verify.outputs.seal }}
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 -B release/github.py publish

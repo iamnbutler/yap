@@ -12,6 +12,12 @@ inline bool canResume(unsigned heard,unsigned strong,bool contrast){
     unsigned first=five&(~five+1u);
     return (bits&~(first*31u))!=0;
 }
+inline bool startSpeech(unsigned windows,unsigned recent,bool pitch,bool low,bool contrast,unsigned rise,unsigned build,unsigned lasting,unsigned steady){
+    if(windows<6||!(recent&1023u))return false;
+    if(pitch&&(build||rise>=3)&&rise>=2)return true;
+    if(low&&(steady>=4||(build>=3&&rise>=3&&lasting>=10))&&contrast)return true;
+    return rise>=5&&lasting>=12;
+}
 struct AudioWindow { unsigned offset,length,first; bool valid; };
 inline AudioWindow clips(unsigned base,unsigned stored,unsigned end){
     AudioWindow none={0,0,0,false};

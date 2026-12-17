@@ -48,23 +48,10 @@ struct Job{
             convert=[[AVAudioConverter alloc]initFromFormat:src toFormat:dst];
             if(!convert)return false;
         }
-        AVAudioPCMBuffer *input=nil;
-        if(!block.empty()){
-            input=[[AVAudioPCMBuffer alloc]initWithPCMFormat:convert.inputFormat frameCapacity:AVAudioFrameCount(block.size())];
-            if(!input||!input.floatChannelData)return false;
-            input.frameLength=input.frameCapacity;
-            memcpy(input.floatChannelData[0],block.data(),block.size_bytes());
-        }
-        auto out=[[AVAudioPCMBuffer alloc]initWithPCMFormat:convert.outputFormat frameCapacity:AVAudioFrameCount(ceil(block.size()*16000/hz)+512)];
-        if(!out)return false;
-        __block bool fed=false;
-        NSError *err=nil;
-        [convert convertToBuffer:out error:&err withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount,AVAudioConverterInputStatus *flag){
-            if(!fed&&input){fed=true;*flag=AVAudioConverterInputStatus_HaveData;return input;}
-            *flag=last?AVAudioConverterInputStatus_EndOfStream:AVAudioConverterInputStatus_NoDataNow;return nil;
-        }];
-        if(err||!out.floatChannelData)return false;
-        return transcribe(out.floatChannelData[0],int(out.frameLength),last);
+        if(last!=block.empty()||block.size()>UINT32_MAX)return false;
+        return yap_convert(convert,block.data(),uint32_t(block.size()),^bool(AVAudioPCMBuffer *o,bool final){
+            return o.floatChannelData&&transcribe(o.floatChannelData[0],int(o.frameLength),final);
+        });
     }
 };
 using Ref=std::shared_ptr<Job>;
@@ -144,6 +131,7 @@ static void prepare(Engine& e,bool on){
         }
     });
 }
+#if !YAP_DISTRIBUTION
 static bool forTest(Engine& e){
     if(!getenv("YAP_NATIVE_TEST"))return true;
     prepare(e,true);
@@ -151,4 +139,5 @@ static bool forTest(Engine& e){
     while(loading&&CACurrentMediaTime()<stop)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     return ready;
 }
+#endif
 }

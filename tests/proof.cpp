@@ -36,6 +36,15 @@ int main() {
             if(run>=5)streak=true;
         }
         claim(canResume(said,strong,loud)==(streak&&total>=6&&loud));
+        unsigned windows=nondet_uint(),mask=nondet_uint(),rises=nondet_uint(),build=nondet_uint(),duration=nondet_uint(),flat=nondet_uint();
+        bool pitch=nondet_bool(),low=nondet_bool();
+        bool begin=startSpeech(windows,mask,pitch,low,loud,rises,build,duration,flat);
+        bool shaped=pitch&&(rises>=3||(rises==2&&build!=0));
+        bool stable=low&&loud&&(flat>3||(duration>9&&build>2&&rises>2));
+        bool varied=duration>11&&rises>4;
+        claim(!begin||(windows>5&&mask%1024!=0));
+        claim(!begin||shaped||stable||varied);
+        claim(windows<6||!(mask%1024)||(!shaped&&!stable&&!varied)||begin);
     }
     unsigned count=nondet_uint();
     claim(rows(count)>=5 && rows(count)<=6);
@@ -116,7 +125,7 @@ int main() {
         Cursor d=c;
         unsigned round=nondet_uint();
         bool entered=d.inspect(t,at,round);
-        claim(entered==(c.state==Cursor::Taken&&t==c.token&&at==c.offset&&round==c.probe&&round<=3));
+        claim(entered==(c.state==Cursor::Taken&&t==c.token&&at==c.offset&&round==c.probe&&round<=6));
         claim(d.probe==(entered?round+1:c.probe));
         claim(c.token==d.token&&c.offset==d.offset&&c.size==d.size&&c.state==d.state);
         if(entered){
@@ -147,6 +156,7 @@ int main() {
         if(sent){
             claim(d.offset==end&&d.offset>c.offset);
             claim(d.previous==at);
+            claim(d.probe==0);
             claim(d.state==(end==c.size?Cursor::Closed:Cursor::Ready));
             bool stale=d.take(t,at,c.size);
             claim(!stale);
@@ -157,6 +167,35 @@ int main() {
         claim(d.state==(t==c.token?Cursor::Closed:c.state));
         bool reopened=d.begin(c.token,len);
         claim(!reopened);
+        d=c;
+        d.state=static_cast<Cursor::Phase>(nondet_uint()%3u);
+        bool isClosed=d.state==Cursor::Closed;
+        bool confirmed=d.confirmOnce(t,round);
+        claim(confirmed==(isClosed&&c.size!=0&&c.offset==c.size&&c.token==t&&round<4&&c.probe==3-round));
+        claim(d.probe==(confirmed?c.probe+1:c.probe));
+        if(confirmed){bool repeat=d.confirmOnce(t,round);claim(!repeat);}
+        unsigned short ca=static_cast<unsigned short>(nondet_uint()),cb=static_cast<unsigned short>(nondet_uint());
+        unsigned bit=substitutionBit(ca,cb);
+        bool eq=ca==cb;
+        bool typo=(ca=='\''&&(cb==0x2019||cb==0x2018))||(cb=='\''&&(ca==0x2019||ca==0x2018))||
+                  (ca=='"'&&(cb==0x201C||cb==0x201D))||(cb=='"'&&(ca==0x201C||ca==0x201D));
+        bool nbsp=(ca==' '&&cb==0x00A0)||(ca==0x00A0&&cb==' ');
+        claim(bit==(eq?0u:typo?1u:nbsp?2u:4u));
+        claim(substitutionBit(ca,cb)==substitutionBit(cb,ca));
+        bool web=nondet_bool();
+        bool smart=newSmartQuote(web,at,c.previous,ca,cb);
+        bool forward=(ca==39&&(cb==8216||cb==8217))||(ca==34&&(cb==8220||cb==8221));
+        claim(smart==(web&&at>=c.previous&&forward));
+        bool contextual=contextualSmartQuote(web,ca,cb);
+        bool turn=(ca==8216&&cb==8217)||(ca==8217&&cb==8216)||
+                  (ca==8220&&cb==8221)||(ca==8221&&cb==8220);
+        claim(contextual==(web&&(forward||turn)));
+        unsigned acc=nondet_uint()%5u;
+        unsigned next=combineMismatch(acc,ca,cb);
+        claim(next<=4u);
+        claim(acc!=4u||next==4u);
+        claim(bit!=4u||next==4u);
+        claim(next==4u||next==(acc|bit));
     }
 
     Change c = step(g,a);

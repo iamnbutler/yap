@@ -15,12 +15,13 @@ using namespace yap;
 using namespace deck;
 static Engine engine;
 static bool testing=false,bench=false,latency=false;
+static bool updateExiting=false;
 static double hiddenAt=0;
 static NSString *spokenFixture=nil;
 struct Timings {
     Token token=0;
     double start=0,order=0,display=0,mic=0,text=0,network=0,stop=0,hidden=0,final=0,handed=0;
-    bool parakeet=false;
+    bool parakeet=false,held=false;
     double energy=0;
     unsigned entry=0;
     double key=0,release=0,requested=0,render=0;
@@ -36,9 +37,18 @@ struct Timings {
     }
 };
 static Timings takeClock,lastClock;
+#include "diagnostics.hpp"
+#if !YAP_DISTRIBUTION
+#include "switch_test.hpp"
+#endif
+#include "recovery.hpp"
+namespace recovery {static void result(uint64_t,NSString*);}
 static std::atomic<uint64_t> frameEpoch=0;
 static std::atomic<bool> stampFrame;
-static double triggerAt=0,shownAt=0;
+#if !YAP_DISTRIBUTION
+static double triggerAt=0;
+#endif
+static double shownAt=0;
 static std::atomic<double> firstUpdate=0;
 static Tape demoTape;
 static Session demoSession;
@@ -55,6 +65,10 @@ static unsigned signAge(Token t){
     return elapsed>=0&&elapsed<signLimit?unsigned(elapsed):signLimit;
 }
 extern "C" void yap_result(uint64_t t,int i,const char *s,const char *p,int status){
+    if(i==-777){
+        NSString *text=status==5?@(s):@"";
+        dispatch_async(dispatch_get_main_queue(),^{recovery::result(t,text);});return;
+    }
     string stable=s,tail=p;
     dispatch_async(dispatch_get_main_queue(),^{
         unsigned age=status==5||status==1?signAge(t):signLimit;
@@ -86,6 +100,7 @@ extern "C" void yap_result(uint64_t t,int i,const char *s,const char *p,int stat
         }
     });
 }
+#if !YAP_DISTRIBUTION
 static void pump(double seconds){
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
@@ -123,6 +138,8 @@ static int replay(NSString *a,NSString *b,NSString *dir=nil){
         pump(std::max(.001,start+engine.tape.seconds()-CFAbsoluteTimeGetCurrent()));
     };
     testing=true;
+    diagnostics::Fixture fixture;
+    Timings clock;
     for(auto path:{a,b}){
         NSError *err=nil;
         auto f=[[AVAudioFile alloc]initForReading:[NSURL fileURLWithPath:path] error:&err];
@@ -130,10 +147,14 @@ static int replay(NSString *a,NSString *b,NSString *dir=nil){
         auto pcm=[[AVAudioPCMBuffer alloc]initWithPCMFormat:f.processingFormat frameCapacity:(AVAudioFrameCount)f.length];
         if(![f readIntoBuffer:pcm error:&err])return 5;
         double rate=f.processingFormat.sampleRate;
-        if(path==a){engine.start(rate);start=CFAbsoluteTimeGetCurrent();}
+        if(path==a){engine.start(rate);
+            clock={engine.session.gate.token,CACurrentMediaTime()};
+            diagnostics::current=diagnostics::begin(clock.start,false,0,3);
+            diagnostics::attach(clock.token);start=CFAbsoluteTimeGetCurrent();}
         else if(rate!=engine.tape.hz)return 6;
         for(unsigned k=0;k<pcm.frameLength;){
             unsigned n=std::min<unsigned>(pcm.frameLength-k,unsigned(rate*.04));
+            if(!clock.mic)clock.mic=CACurrentMediaTime();
             engine.feed({pcm.floatChannelData[0]+k,n});k+=n;
             frame(engine.tape.typing?Typing:Rec);
         }
@@ -146,8 +167,10 @@ static int replay(NSString *a,NSString *b,NSString *dir=nil){
                     frame(Typing);
                 }
             }else{
-                engine.typed("Src/He");
-                engine.typed(literal);
+                engine.typed("Src/He");diagnostics::edit(engine);
+                engine.feed(switches(rate,75,168));
+                if(!engine.tape.typing||engine.tape.restarts)return 211;
+                engine.typed(literal);diagnostics::edit(engine);
                 engine.feed(std::vector<float>(rate*.24));
                 frame(Typing);
             }
@@ -156,6 +179,7 @@ static int replay(NSString *a,NSString *b,NSString *dir=nil){
     auto &s=engine.session;
     printf("Previews before finish: %d\n",previews);
     int live=previews>secondPreviews && secondPreviews>0;
+    clock.stop=CACurrentMediaTime();
     engine.seal();
     double begin=CFAbsoluteTimeGetCurrent();
     while(s.gate.phase==Drain&&CFAbsoluteTimeGetCurrent()-begin<15)pump(.01);
@@ -167,9 +191,44 @@ static int replay(NSString *a,NSString *b,NSString *dir=nil){
         if(engine.nativeFinals!=2||engine.nativeOpens!=2)return 14;
     }
     if(!live||s.incomplete||!match||!s.issue()||s.issue())return 1;
+    clock.final=CACurrentMediaTime();
+    auto speech=diagnostics::current.id;
+    diagnostics::current.empty=0;
+    diagnostics::record(engine,clock,Hold,false);
+    if(!dir){
+        using namespace diagnostics;
+        flush();
+        std::vector<Row> rows;
+        if(!readRows(rows)||rows.size()!=1)return 212;
+        auto delayed=rows.front();
+        if(delayed.editCount!=2||!delayed.betweenEditHits||delayed.betweenEditRestarts||!delayed.editGateHits||delayed.restarts!=1||delayed.speechSegments!=2||delayed.typedSegments!=1||
+           delayed.fullWins+delayed.quickWins!=2||delayed.peakPpm<=0)return 213;
+        Engine silent;
+        if(!silent.start(48000))return 214;
+        Timings zero{silent.session.gate.token,CACurrentMediaTime()};
+        current=diagnostics::begin(zero.start,false,zero.start,3);attach(zero.token);
+        silent.feed(std::vector<float>(4800));silent.seal();silent.session.issue();
+        zero.mic=zero.start;current.empty=1;current.result=Empty;record(silent,zero,Trouble,false);
+        delayed.durationMs+=1;submit(delayed);flush();
+        rows.clear();
+        if(!readRows(rows)||rows.size()!=2||selectRow(rows,1,0)->id!=speech||rows[1].durationMs!=delayed.durationMs||
+           rows.front().result!=Empty||rows.front().peakPpm||rows.front().drainedFrames!=4800)return 215;
+        if(!silent.start(48000))return 216;
+        zero={silent.session.gate.token,CACurrentMediaTime()};
+        current=diagnostics::begin(zero.start,true,zero.start,3);attach(zero.token);
+        silent.abort();current.result=Cancelled;record(silent,zero,Rec,false);
+        diagnostics::begin(zero.start,true,zero.start,-1,true,false,false);
+        flush();rows.clear();
+        if(!readRows(rows)||rows.size()!=4||selectRow(rows,0,0)->result!=Cancelled||selectRow(rows,2,0)->id!=speech||
+            selectRow(rows,0,speech)->editCount!=2)return 217;
+        prefs=[[NSUserDefaults alloc]initWithSuiteName:fixture.name];
+        if(cli(0,nullptr))return 228;
+        printf("Generated replay: edit hits=%lld restarts=%lld speech=%lld. Empty, late update, cancellation and stable lookup passed\n",delayed.editGateHits,delayed.restarts,delayed.speechSegments);
+    }
     puts("Exact final transcript and typing order passed");
     return 0;
 }
+#endif
 static void mock(Tape &t,Session &s,double secs){
     t.reset(16000);s={};s.start();
     int i=s.voice(0);
@@ -191,6 +250,7 @@ static void mock(Tape &t,Session &s,double secs){
         if(z>=2.1&&z<3.65)t.bars[(t.bins-1)%Tape::capacity].typed=true;
     }
 }
+#if !YAP_DISTRIBUTION
 static int shots(NSString *dir){
     for(Mode m:{Rec,Typing,Trouble}){
         double seconds=m==Rec?1.72:m==Typing?2.67:5.8;
@@ -206,6 +266,7 @@ static int shots(NSString *dir){
     });
     return 0;
 }
+#endif
 static Mode mode=Rec;
 static NSString *message=nil,*last=nil;
 static NSPanel *panel;
@@ -215,7 +276,7 @@ static NSRunningApplication *target;
 static pid_t fixturePID=0;
 static Token finishing=0;
 static Cursor cursor{};
-static NSString *payload;
+static NSString *payload,*rendered;
 static NSRunningApplication *external;
 static NSString *notice;
 static NSImage *deckIcon;
@@ -249,7 +310,8 @@ static unsigned lineCount=rows(0);
 static bool demo=false,stopping=false,opening=false,requesting=false;
 static double began=0,lastAudio=0;
 static unsigned viewID=0;
-static id rememberedWindow,rememberedField;
+static id rememberedWindow,rememberedField,preparedWindow,preparedField;
+static uint64_t preparation;
 static void discardTake();
 static bool studyActive();
 static bool studyBlocked();
@@ -624,7 +686,9 @@ static NSUInteger units(const string &s,size_t n){
 }
 static void syncEditor(bool user){
     if(!panel||finishing||syncing||dragging||writer.hasMarkedText)return;
-    auto text=transcript(demo?demoSession:engine.session,mode);
+    bool atTail=false;
+    auto text=transcript(demo?demoSession:engine.session,mode,&atTail);
+    if(!atTail)manual=false;
     auto fresh=text.string;
     auto old=writer.string;
     auto sel=writer.selectedRange;
@@ -711,18 +775,20 @@ static void textChange(NSString *text){
         if(engine.tape.typing && !s.runs.empty() && s.runs.back().typed)prior=s.runs.back().literal;
         engine.typed(prior+insert);
     }else{
+        if(engine.tape.waiting)engine.tape.key();
         manual=true;
         auto base=s.output(false);
         Revision selection{utf(old),bytes(old,p),bytes(old,old.length-q),{}};
         auto [a,b]=selection.range(base);
         s.replace(s.gate.token,a,b,std::move(insert));
     }
+    diagnostics::edit(engine);
     mode=Typing;
     syncEditor(true);
 }
 static void panelSetup(){
     panel=[[DeckPanel alloc] initWithContentRect:NSMakeRect(0,0,frameWidth,panelPoints(5)) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-    panel.title=@"Yap C++";panel.animationBehavior=NSWindowAnimationBehaviorNone;
+    panel.title=@"Yap";panel.animationBehavior=NSWindowAnimationBehaviorNone;
     panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
     panel.floatingPanel=YES;panel.level=NSStatusWindowLevel;
     panel.hasShadow=NO;panel.hidesOnDeactivate=NO;panel.ignoresMouseEvents=YES;
@@ -798,14 +864,17 @@ static void panelSetup(){
 static void later(double seconds,void (^body)(void)){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,int64_t(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),body);
 }
+
 static void hide(){
+    if(takeClock.token)diagnostics::record(engine,takeClock,mode,practice!=0);
     if(takeClock.token&&takeClock.stop)lastClock=takeClock;
     takeClock={};++frameEpoch;stampFrame=false;
     follow::halt();
     ++viewID;stopClock();[panel orderOut:nil];lastPhase=0;
     clearWriter();demo=false;message=nil;
     engine.session.runs.clear();engine.session.edits.clear();
-    cursor.close(finishing);payload=nil;
+    cursor.close(finishing);payload=rendered=nil;
+    ++preparation;preparedWindow=preparedField=nil;
     engine.tape={};target=external=nil;rememberedField=rememberedWindow=nil;finishing=0;
 }
 static NSString *controlName(){
@@ -814,7 +883,7 @@ static NSString *controlName(){
 static void status(NSString *reason){
     notice=reason;
     item.button.image=reason?[NSImage imageWithSystemSymbolName:@"exclamationmark.bubble" accessibilityDescription:reason]:deckIcon;
-    item.button.toolTip=reason?:(follow::active()?@"Yap C++ · Mac + OpenAI":@"Yap C++ · On this Mac");
+    item.button.toolTip=reason?:(follow::active()?@"Yap · Mac + OpenAI":@"Yap · On this Mac");
 }
 static void settle(Mode m,NSString *reason=nil){
     mode=m;
@@ -840,11 +909,13 @@ static bool drainInput(){
     return false;
 }
 static void discardTake(){
+    diagnostics::current.result=diagnostics::Cancelled;
     stopping=true;stopAudio();engine.abort();hide();
     if(practice)cancelReading(@"Cancelled. You can read this line again.");
     stopping=false;
 }
 static void fail(NSString *why){
+    if(diagnostics::current.result==diagnostics::Pending)diagnostics::current.result=diagnostics::Interrupted;
     follow::halt();
     if(practice){
         stopping=true;stopAudio();engine.abort();hide();
@@ -875,6 +946,7 @@ static NSRunningApplication *outside(){
     return front;
 }
 static void prepareInput(){
+    auto ticket=++preparation;preparedWindow=preparedField=nil;
     NSRunningApplication *app=outside();
     if(!app||!AXIsProcessTrusted())return;
     external=app;
@@ -884,16 +956,56 @@ static void prepareInput(){
         AXUIElementSetMessagingTimeout(ax,.09);
         CFTypeRef element=nullptr;
         AXUIElementCopyAttributeValue(ax,kAXFocusedUIElementAttribute,&element);
-        if(element)CFRelease(element);
+        if(element){
+            id field=CFBridgingRelease(element);
+            CFTypeRef win=nullptr;
+            AXUIElementCopyAttributeValue(ax,kAXFocusedWindowAttribute,&win);
+            id window=CFBridgingRelease(win);
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(ticket==preparation&&!finishing&&external==app){
+                    preparedWindow=window;preparedField=field;
+                }
+            });
+        }
+        else{
+            Boolean can=false;
+            auto name=CFSTR("AXManualAccessibility");
+            if(AXUIElementIsAttributeSettable(ax,name,&can)==kAXErrorSuccess&&can){
+                CFTypeRef active=nullptr;
+                AXUIElementCopyAttributeValue(ax,name,&active);
+                if(!active||!CFEqual(active,kCFBooleanTrue))AXUIElementSetAttributeValue(ax,name,kCFBooleanTrue);
+                if(active)CFRelease(active);
+            }
+        }
         CFRelease(ax);
     });
 }
-static bool same(){
-    if(!target||target.terminated||!rememberedWindow||!rememberedField||panel.keyWindow||panel.visible)return false;
-    if(outside().processIdentifier!=target.processIdentifier)return false;
-    if(![rememberedWindow isEqual:focused(NSAccessibilityFocusedWindowAttribute)])return false;
-    if(![rememberedField isEqual:focused(NSAccessibilityFocusedUIElementAttribute)])return false;
-    return outside().processIdentifier==target.processIdentifier;
+static void refusal(int code){
+    if(diagnostics::current.delivery<13)diagnostics::current.delivery=code;
+    else if(diagnostics::current.delivery==13)diagnostics::current.partialStage=code;
+}
+static auto inputActivity(){
+    std::array<uint32_t,4> counts{};
+    unsigned i=0;
+    for(auto event:{kCGEventKeyDown,kCGEventLeftMouseDown,kCGEventRightMouseDown,kCGEventOtherMouseDown})
+        counts[i++]=CGEventSourceCounterForEventType(kCGEventSourceStateHIDSystemState,event);
+    return counts;
+}
+static decltype(inputActivity()) stopActivity;
+static auto slackComposer=+[](){return [target.bundleIdentifier isEqualToString:@"com.tinyspeck.slackmacgap"];};
+static bool same(bool *missing=nullptr){
+    if(missing)*missing=false;
+    if(panel.keyWindow||panel.visible){refusal(5);return false;}
+    if(!target||target.terminated||outside().processIdentifier!=target.processIdentifier){refusal(2);return false;}
+    if(!rememberedWindow||![rememberedWindow isEqual:focused(NSAccessibilityFocusedWindowAttribute)]){refusal(3);return false;}
+    id field=focused(NSAccessibilityFocusedUIElementAttribute);
+    if(!rememberedField||![rememberedField isEqual:field]){
+        if(missing&&rememberedField&&!field&&outside().processIdentifier==target.processIdentifier)*missing=true;
+        if(diagnostics::current.delivery!=11)refusal(4);
+        return false;
+    }
+    if(outside().processIdentifier!=target.processIdentifier){refusal(2);return false;}
+    return true;
 }
 static id readAX(id element,CFStringRef attribute){
     if(!element)return nil;
@@ -905,7 +1017,7 @@ struct Caret {
     CFRange range={-1,-1};
     NSInteger count=-1;
 };
-static Caret beforeInsert;
+static Caret beforeInsert,stopCaret;
 static Caret caret(id field){
     Caret state;
     id range=readAX(field,kAXSelectedTextRangeAttribute);
@@ -920,7 +1032,7 @@ static bool secure(id field){
 }
 static bool webField(id field){
     if(!field)return false;
-    for(unsigned depth=0;field&&depth<12;depth++){
+    for(unsigned depth=0;field&&depth<64;depth++){
         field=readAX(field,kAXParentAttribute);
         id role=readAX(field,kAXRoleAttribute);
         if([role isEqual:@"AXWebArea"])return true;
@@ -928,16 +1040,36 @@ static bool webField(id field){
     }
     return false;
 }
-static int exactInsert(id field,CFRange range,NSString *text){
-    if(!field||range.location<0||range.length<=0||range.length!=CFIndex(text.length))return -1;
+static NSString *rangeText(id field,CFRange range){
+    if(!field||range.location<0||range.length<=0||range.location>LONG_MAX-range.length)return nil;
     AXValueRef input=AXValueCreate(kAXValueTypeCFRange,&range);
-    if(!input)return -1;
+    if(!input)return nil;
     CFTypeRef result=nullptr;
     auto err=AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)field,kAXStringForRangeParameterizedAttribute,input,&result);
     CFRelease(input);
     id value=CFBridgingRelease(result);
-    if(err!=kAXErrorSuccess||![value isKindOfClass:NSString.class]||[value length]!=NSUInteger(range.length))return -1;
-    return [value isEqualToString:text]?1:0;
+    if(err!=kAXErrorSuccess||![value isKindOfClass:NSString.class]||[value length]!=NSUInteger(range.length))return nil;
+    return value;
+}
+static bool emptyLeaf(AXError err,id nodes){
+    return err==kAXErrorSuccess&&[nodes isKindOfClass:NSArray.class]&&[nodes count]==0;
+}
+static bool blankParagraph(id field){
+    if(![readAX(field,kAXRoleAttribute) isEqual:NSAccessibilityTextAreaRole]||
+       ![readAX(field,kAXValueAttribute) isEqual:@"\n"])return false;
+    for(int i=0;i<3;i++){
+        CFTypeRef raw=nullptr;
+        auto err=AXUIElementCopyAttributeValue((__bridge AXUIElementRef)field,kAXChildrenAttribute,&raw);
+        id nodes=CFBridgingRelease(raw);
+        if(i>0&&emptyLeaf(err,nodes))return true;
+        if(i==2)return false;
+        if(err!=kAXErrorSuccess||![nodes isKindOfClass:NSArray.class])return false;
+        if([nodes count]!=1)return false;
+        field=[nodes firstObject];
+        if(CFGetTypeID((__bridge CFTypeRef)field)!=AXUIElementGetTypeID()||
+           ![readAX(field,kAXRoleAttribute) isEqual:NSAccessibilityGroupRole])return false;
+    }
+    return false;
 }
 #include "deliver.hpp"
 static void changed(){
@@ -945,6 +1077,7 @@ static void changed(){
     syncEditor();
     auto &s=engine.session;
     if(engine.fault){
+        if(live()&&recovery::current){status(@"Speech unavailable · Finish to save audio");return;}
         auto msg=engine.fault==3?@"Get the speech model from the Yap menu":@"Speech unavailable · Try again";
         fail(msg);return;
     }
@@ -958,16 +1091,18 @@ static void changed(){
     }
     if(practice){finishedReading(s.gate.token,text);return;}
     follow::halt();
-    if(!text.length){timed(Trouble,@"No speech detected",2);return;}
+    diagnostics::current.empty=!text.length;
+    if(!text.length){diagnostics::current.result=diagnostics::Empty;timed(Trouble,@"No speech detected",2);return;}
     last=text;
-    if(!choice.send){settle(Hold,@"Possible background noise · Copy Last Transcript");return;}
+    if(!choice.send){diagnostics::current.result=diagnostics::Noise;settle(Hold,@"Possible background noise · Copy Last Transcript");return;}
     auto t=s.gate.token;
-    if(!cursor.begin(t,text.length)){settle(Hold,@"Insertion unavailable · Copy Last Transcript");return;}
+    if(!cursor.begin(t,text.length)){refusal(12);settle(Hold,@"Insertion unavailable · Copy Last Transcript");return;}
     payload=[text copy];
     post(t,payload,0);
 }
 static void finish(double release){
     if(!live()||bench)return;
+    stopActivity=inputActivity();
     if(takeClock.token){
         takeClock.stop=CACurrentMediaTime();
         if(release>=takeClock.key)takeClock.release=Timings::event(release,takeClock.stop);
@@ -990,6 +1125,13 @@ static void finish(double release){
     if(!practice){
         rememberedWindow=focused(NSAccessibilityFocusedWindowAttribute);
         rememberedField=focused(NSAccessibilityFocusedUIElementAttribute);
+        bool fallback=!rememberedField&&preparedField&&[target isEqual:external]&&[preparedWindow isEqual:rememberedWindow];
+        if(fallback)rememberedField=preparedField;
+        stopCaret=caret(rememberedField);
+        if(fallback&&(stopCaret.range.location<0||stopCaret.range.length<0||stopCaret.count<0)){
+            rememberedField=nil;
+            refusal(11);
+        }
     }
     mode=Working;
     dispatch_async(dispatch_get_main_queue(),^{
@@ -1025,27 +1167,34 @@ static void receivePCM(Token t,std::span<const float> pcm,const Ingress<>* input
         [face setNeedsDisplayInRect:NSMakeRect(206,6,114,34)];
     }
 }
+static AVAuthorizationStatus fixtureAuth=AVAuthorizationStatusAuthorized;
 static void start(bool held=false,bool late=false,double key=0){
-    if(requesting||opening||stopping||finishing||studyBlocked())return;
+    if(updateExiting||requesting||opening||stopping||finishing||studyBlocked())return;
     auto pressed=CACurrentMediaTime();
-    auto authorization=testing?AVAuthorizationStatusAuthorized:[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    auto authorization=testing?fixtureAuth:[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    auto attempt=diagnostics::begin(pressed,held,key,authorization,late,priming);
     if(authorization==AVAuthorizationStatusNotDetermined){
+        diagnostics::end(attempt,diagnostics::Permission,pressed);
         requesting=true;
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){
             dispatch_async(dispatch_get_main_queue(),^{
                 requesting=false;
+                auto resolved=attempt;resolved.permissionResult=granted;diagnostics::end(resolved,diagnostics::Permission,pressed);
                 timed(Trouble,granted?@"Microphone ready · Tap Option to dictate":@"Allow Microphone in System Settings",3);
             });
         }];return;
     }
-    if(authorization!=AVAuthorizationStatusAuthorized){timed(Trouble,@"Allow Microphone in System Settings",3);return;}
+    if(authorization!=AVAuthorizationStatusAuthorized){diagnostics::end(attempt,diagnostics::Permission,pressed);timed(Trouble,@"Allow Microphone in System Settings",3);return;}
     bool study=studyActive();
     hide();opening=true;if(!study)prepareInput();status(nil);
-    if(!engine.start(48000)){opening=false;return;}
+    if(!engine.start(48000)){diagnostics::end(attempt,diagnostics::EngineFailure,pressed);opening=false;return;}
+    diagnostics::current=attempt;diagnostics::attach(engine.session.gate.token);
     auto t=engine.session.gate.token;
     practice=study?t:0;
+    recovery::interrupt();
+    recovery::arm(attempt.id,!testing&&!study);
     if(practice)beganReading(t);
-    takeClock={t,pressed};takeClock.key=Timings::event(key,pressed);++frameEpoch;stampFrame=true;
+    takeClock={t,pressed};takeClock.held=held;takeClock.key=Timings::event(key,pressed);++frameEpoch;stampFrame=true;
     bool prepared=priming&&mic;
     priming=false;
     if(!prepared){
@@ -1064,7 +1213,7 @@ static void start(bool held=false,bool late=false,double key=0){
         if(t!=engine.session.gate.token||!live())return;
         checkRelease();
         if(!live()||!drainInput())return;
-        if(CACurrentMediaTime()-lastAudio>2){fail(@"Microphone interrupted · Start again");return;}
+        if(CACurrentMediaTime()-lastAudio>2){diagnostics::current.result=diagnostics::Timeout;fail(@"Microphone interrupted · Start again");return;}
         if(engine.tape.seconds()>=600){finish();return;}
     }];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
@@ -1098,6 +1247,10 @@ static void showDemo(){
 #include "dictionary_host.hpp"
 #include "voice_host.hpp"
 #include "option_host.hpp"
+#include "recovery_ui.hpp"
+#if YAP_SPARKLE
+#include "updates.hpp"
+#endif
 @interface App : NSObject<NSApplicationDelegate,NSMenuDelegate>
 @end
 static NSMenu *timingMenu(const Timings& sample){
@@ -1188,8 +1341,21 @@ static NSMenu *timingMenu(const Timings& sample){
     if(studyActive())[checkWindow displayPrompt];
     status(nil);
 }
+-(void)recoverAudio:(id)sender{if(!recovery::busy())recovery::show();}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender{
+#if YAP_SPARKLE
+    if(updateExiting&&updateBusy()){updateExiting=false;return NSTerminateCancel;}
+#endif
+    recovery::interrupt();
+    dispatch_async(recovery::io,^{dispatch_async(dispatch_get_main_queue(),^{[NSApp replyToApplicationShouldTerminate:YES];});});
+    return NSTerminateLater;
+}
 -(void)menuNeedsUpdate:(NSMenu *)menu {
+#if YAP_SPARKLE
+    [updates refresh];
+#endif
     bool busy=requesting||stopping||finishing||demo||engine.session.gate.phase==Drain;
+    recovery::menuItem.enabled=!recovery::busy();
     timeItem.hidden=lastClock.token==0;
     if(!timeItem.hidden)timeItem.submenu=timingMenu(lastClock);
     cloudItem.state=follow::requested&&follow::credential.length?NSControlStateValueOn:NSControlStateValueOff;
@@ -1215,17 +1381,20 @@ static NSMenu *timingMenu(const Timings& sample){
     auto english=[NSLocale.currentLocale.languageCode isEqual:@"en"];
     local::prepare(engine,english&&![NSUserDefaults.standardUserDefaults boolForKey:@"DisableParakeet"]);
     item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    item.button.image=[NSImage imageWithSystemSymbolName:@"recordingtape" accessibilityDescription:@"Yap C++"]?:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Yap C++"];
+    item.button.image=[NSImage imageWithSystemSymbolName:@"recordingtape" accessibilityDescription:@"Yap"]?:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Yap"];
     deckIcon=item.button.image;status(terms::load(terms::location())?nil:@"Check your dictionary · Built-in words active");
     auto menu=[NSMenu new];menu.delegate=self;menu.autoenablesItems=NO;
     auto add=[&](NSString *label,SEL sel){
         auto m=[menu addItemWithTitle:label action:sel keyEquivalent:@""];
         m.target=self;return m;
     };
-    stateItem=add(@"Yap C++",nil);stateItem.enabled=NO;
+    stateItem=add(@"Yap",nil);stateItem.enabled=NO;
     [menu addItem:NSMenuItem.separatorItem];
     toggleItem=add(@"Start Dictation",@selector(toggle:));
     copyItem=add(@"Copy Last Transcript",@selector(copyLast:));
+    recovery::menuItem=add(@"Audio Recovery…",@selector(recoverAudio:));
+    recovery::setup(NSUserDefaults.standardUserDefaults,recovery::location());
+    recovery::refresh();
     timeItem=add(@"Last Take Timings",nil);
     timeItem.hidden=YES;timeItem.enabled=YES;
     [menu addItem:NSMenuItem.separatorItem];
@@ -1240,7 +1409,12 @@ static NSMenu *timingMenu(const Timings& sample){
     cloudItem.toolTip=@"Stream speech from new takes to OpenAI. Typed text stays on this Mac.";
     add(@"Prepare Apple Speech Model",@selector(install:)).tag=12;
     [menu addItem:NSMenuItem.separatorItem];
-    [menu addItemWithTitle:@"Quit Yap C++" action:@selector(terminate:) keyEquivalent:@"q"];
+#if YAP_SPARKLE
+    [menu addItemWithTitle:@"About Yap" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""].target=NSApp;
+    updates=[YapUpdates new];[updates attach:menu];
+    [menu addItem:NSMenuItem.separatorItem];
+#endif
+    [menu addItemWithTitle:@"Quit Yap" action:@selector(terminate:) keyEquivalent:@"q"];
     item.menu=menu;
     installOptions();
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
@@ -1270,9 +1444,10 @@ static NSMenu *timingMenu(const Timings& sample){
     interruptOption();
     if(localMonitor)[NSEvent removeMonitor:localMonitor];
     if(externalMonitor)[NSEvent removeMonitor:externalMonitor];
-    discardTake();
+    discardTake();diagnostics::flush();
 }
 @end
+#if !YAP_DISTRIBUTION
 static void captureEditor(NSString *name){
     if(![NSFileManager.defaultManager fileExistsAtPath:@"build/shots"])return;
     png([@"build/shots/" stringByAppendingFormat:@"%@.png",name],frameWidth,NSHeight(panel.frame),2,^{
@@ -1623,6 +1798,32 @@ static int gestureCheck(){
         auto &m=takeClock.token==t?takeClock:lastClock;
         if(live()||m.token!=t||m.key!=base||m.release!=end||m.render||m.mic<m.start||m.stop<end||!p->ended())return 240;
     }
+    auto saved=last;
+    for(unsigned i=0;i<3;i++){
+        down(kVK_Option);auto p=prime();up(kVK_Option,85);
+        auto noise=switches(48000,60+i,165+i*40);
+        if(!live()||!p->push(noise.data(),unsigned(noise.size())))return 245;
+        down(kVK_Option);up(kVK_Option,67);pump(.04);
+        if(live()||panel.visible||finishing||engine.nativeOpens||!engine.streams.empty()||
+           last!=saved||![notice isEqual:@"No speech detected"])return 246;
+    }
+    down(kVK_Option);auto p=prime();up(kVK_Option,82);
+    auto &s=engine.session;
+    if(!live()||s.voice(0)!=0||!s.hear(s.gate.token,0,"","Can we choose a better place",false))return 247;
+    syncEditor();
+    for(NSString *c in @[@"?",@" ",@"e",@"t",@"c"]){
+        [writer insertText:c replacementRange:NSMakeRange(NSNotFound,0)];
+        auto noise=switches(48000,75+[c characterAtIndex:0],168);
+        if(!p->push(noise.data(),unsigned(noise.size()))||!drainInput()||!engine.tape.typing||
+           !engine.streams.empty()||s.runs.size()!=2)return 248;
+    }
+    if(!s.hear(s.gate.token,0,"Can we choose a better place?","",true))return 249;
+    syncEditor();
+    if(![writer.string isEqual:@"Can we choose a better place? etc"]||!engine.tape.candidates)return 250;
+    captureEditor(@"typing-noise");
+    down(kVK_Option);up(kVK_Option,67);pump(.04);
+    if(panel.visible||finishing||![last isEqual:@"Can we choose a better place? etc"])return 251;
+    puts("Three silent Option takes and question mark + etc with generated key sounds passed");
     puts("Left and right Option tap, hold, release, interrupted primer, late keyup and stale release passed");
     return 0;
 }
@@ -1663,7 +1864,34 @@ static int hostcheck(){
     if(engine.session.gate.token!=2)return 11;
     if(int code=interactionCheck())return code;
     if(int code=wireCheck())return code;
-    if(int code=gestureCheck())return code;
+    {
+        diagnostics::Fixture fixture;
+        if(int code=gestureCheck())return code;
+        diagnostics::flush();
+        std::vector<diagnostics::Row> rows;
+        if(!diagnostics::readRows(rows)||rows.size()<2||rows.front().editCount!=5||rows.front().restarts||
+           !rows.front().editGateHits||rows[1].result!=diagnostics::Empty)return 218;
+        for(int i=0;i<3;i++){
+            start();if(!live())return 219;
+            mic=std::make_shared<Ingress<>>();mic->hz.store(48000);
+            if(i==1){float z[480]={};mic->push(z,480);}
+            if(i==2)discardTake();else{finish();pump(.05);}
+        }
+        diagnostics::flush();rows.clear();
+        if(!diagnostics::readRows(rows)||rows.size()<3||rows[0].result!=diagnostics::Cancelled||
+           rows[1].result!=diagnostics::Empty||rows[1].drainedFrames!=480||rows[1].peakPpm||
+           rows[2].result!=diagnostics::Empty||rows[2].capturedFrames||rows[2].inputMs!=-1)return 220;
+        fixtureAuth=AVAuthorizationStatusDenied;start();fixtureAuth=AVAuthorizationStatusAuthorized;
+        auto token=engine.session.gate.token;engine.session.gate.token=~0ULL;
+        start();engine.session.gate.token=token;
+        diagnostics::flush();rows.clear();
+        if(!diagnostics::readRows(rows)||rows.size()<2||rows.front().result!=diagnostics::EngineFailure||
+           rows[1].result!=diagnostics::Permission||rows[1].permission!=AVAuthorizationStatusDenied||
+           rows[1].take!=-1||rows.front().drainedFrames!=-1)return 227;
+        puts("Pre-token permission denied and engine start failure passed");
+        puts("Signed host diagnostics: no first buffer, zero signal, cancel and typing noise passed");
+    }
+    if(int code=diagnostics::check())return code;
     if(int code=revisionCheck())return code;
     if(int code=dictionaryCheck())return code;
     if(int code=voiceCheckTests())return code;
@@ -1673,12 +1901,26 @@ static int hostcheck(){
 #include "profile.hpp"
 #include "delivery_test.hpp"
 #include "pacing_test.hpp"
+#include "recovery_test.hpp"
+#endif
 int main(int argc,const char **argv){
     @autoreleasepool{
+        if(argc==2&&!strcmp(argv[1],"--version")){
+            auto info=NSBundle.mainBundle.infoDictionary;
+            printf("Yap %s (%s)\n",[info[@"CFBundleShortVersionString"] UTF8String],[info[@"CFBundleVersion"] UTF8String]);
+            return 0;
+        }
+        if((argc==2||argc==3)&&!strcmp(argv[1],"--audio"))return recovery::lookup(argc==3?@(argv[2]):nil);
+        if(argc>=2&&!strcmp(argv[1],"--takes")){diagnostics::prefs=NSUserDefaults.standardUserDefaults;return diagnostics::cli(argc-2,argv+2);}
         [NSApplication sharedApplication];
+#if YAP_DISTRIBUTION
+        if(!appearance())return 46;
+        if(argc>1&&!strncmp(argv[1],"--",2))return 64;
+#else
         if(argc==3&&!strcmp(argv[1],"--bake"))return storeFaces(@(argv[2]))?0:48;
         if(!appearance())return 46;
         if(argc>1&&!local::forTest(engine))return 47;
+        if(argc==5&&!strcmp(argv[1],"--recovery-test"))return recovery::verifyHost(@(argv[2]),@(argv[3]),!strcmp(argv[4],"read"));
         if(argc==3&&!strcmp(argv[1],"--pacing"))return pacingTest(@(argv[2]));
         if(argc==2&&!strcmp(argv[1],"--summon"))return profile::summon();
         if(argc==2&&!strcmp(argv[1],"--costs"))return profile::costs();
@@ -1729,7 +1971,9 @@ int main(int argc,const char **argv){
         if(argc==3&&!strcmp(argv[1],"--shots"))return shots(@(argv[2]));
         if(argc==5&&!strcmp(argv[1],"--film"))return replay(@(argv[2]),@(argv[3]),@(argv[4]));
         if(argc==4&&!strcmp(argv[1],"--replay"))return replay(@(argv[2]),@(argv[3]));
+#endif
         if([NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier].count>1)return 0;
+        diagnostics::setup(NSUserDefaults.standardUserDefaults);
         __attribute__((objc_precise_lifetime)) App *app=[App new];NSApp.delegate=app;[NSApp run];(void)app;return 0;
     }
 }

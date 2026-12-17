@@ -17,18 +17,42 @@ for mutation in 's/bins>=12/bins>12/' 's/bins<=soundBins/bins<soundBins/' 's/sou
   echo "Rejected $mutation"
 done
 cp src/gate.hpp build/mutant/
-for mutation in 's/saved==symbol/true/' 's/symbol<=1024/symbol<1024/' 's/symbol<=1024/symbol<=1025/' 's/\&\&sameH\&\&sameC/\&\&sameC/' 's/\&\&sameH\&\&sameC/\&\&sameH/' 's/symbol!=1024/symbol==1024/' 's/emitted\&7u/emitted\&3u/' 's/1024))\&7u/1024))/' 's/first>8000||frames/false||frames/' 's/frames>spectrumRows/false/' 's/frames<4/frames<5/' 's/index<2/index<1/' 's/index>=frames-1/index>=frames/' 's/return first\*8+index/return first*7+index/' 's/accepted>=openingSamples/accepted>openingSamples/' 's/!final\&\&accepted/accepted/' 's/until>accepted/until>=accepted/' 's/!base \&\& !final \&\& !early/!base \&\& !early/' 's/!base \&\& !final \&\& !early/!final \&\& !early/' 's/!final \&\& !early/!final/' 's/end==openingSamples/end>=openingSamples/' 's/stored>=end/true/' 's/openingSamples+16000/openingSamples+16001/' 's/oldWord \&\& firstWord/firstWord/' 's/oldWord \&\& firstWord/oldWord/' 's/disagree \&\& confirmed/disagree/' 's/disagree \&\& confirmed/confirmed/' 's/confirmed \&\& context/confirmed/' 's/nextFirst || nextSecond/nextSecond/' 's/nextFirst || nextSecond/nextFirst/' 's/nextFirst || nextSecond/true/' 's/before>=7/before>=6/' 's/before<=81/before<=82/' 's/after==before+4/after>=before+4/' 's/4095u/2047u/' 's/\&strong/\&4095u/' 's/!contrast||!five/!five/' 's/first\*31u/first*15u/' 's/aligned\&\&shown>=fixed/shown>=fixed/' 's/draft>fixed/true/' 's/draft>shown/true/' 's/if(final)return FixedWords;/if(false)return FixedWords;/' 's/end-base>stored/false/' 's/pos<base/false/' 's/+1279/+1278/' 's/tentative?decoded/false?decoded/' 's/n>85/false/' 's/read<=write/true/' 's/write<spill/true/' 's/n<=capacity-(write-read)/true/' 's/n<spill-write/true/'; do
+for mutation in 's/windows<6/windows<5/' 's/1023u/511u/' 's/pitch\&\&(build/(build/' 's/low\&\&(steady/(steady/' 's/steady>=4/steady>=3/' 's/rise>=5/rise>=4/' 's/lasting>=12/lasting>=11/' 's/saved==symbol/true/' 's/symbol<=1024/symbol<1024/' 's/symbol<=1024/symbol<=1025/' 's/\&\&sameH\&\&sameC/\&\&sameC/' 's/\&\&sameH\&\&sameC/\&\&sameH/' 's/symbol!=1024/symbol==1024/' 's/emitted\&7u/emitted\&3u/' 's/1024))\&7u/1024))/' 's/first>8000||frames/false||frames/' 's/frames>spectrumRows/false/' 's/frames<4/frames<5/' 's/index<2/index<1/' 's/index>=frames-1/index>=frames/' 's/return first\*8+index/return first*7+index/' 's/accepted>=openingSamples/accepted>openingSamples/' 's/!final\&\&accepted/accepted/' 's/until>accepted/until>=accepted/' 's/!base \&\& !final \&\& !early/!base \&\& !early/' 's/!base \&\& !final \&\& !early/!final \&\& !early/' 's/!final \&\& !early/!final/' 's/end==openingSamples/end>=openingSamples/' 's/stored>=end/true/' 's/openingSamples+16000/openingSamples+16001/' 's/oldWord \&\& firstWord/firstWord/' 's/oldWord \&\& firstWord/oldWord/' 's/disagree \&\& confirmed/disagree/' 's/disagree \&\& confirmed/confirmed/' 's/confirmed \&\& context/confirmed/' 's/nextFirst || nextSecond/nextSecond/' 's/nextFirst || nextSecond/nextFirst/' 's/nextFirst || nextSecond/true/' 's/before>=7/before>=6/' 's/before<=81/before<=82/' 's/after==before+4/after>=before+4/' 's/4095u/2047u/' 's/\&strong/\&4095u/' 's/!contrast||!five/!five/' 's/first\*31u/first*15u/' 's/aligned\&\&shown>=fixed/shown>=fixed/' 's/draft>fixed/true/' 's/draft>shown/true/' 's/if(final)return FixedWords;/if(false)return FixedWords;/' 's/end-base>stored/false/' 's/pos<base/false/' 's/+1279/+1278/' 's/tentative?decoded/false?decoded/' 's/n>85/false/' 's/read<=write/true/' 's/write<spill/true/' 's/n<=capacity-(write-read)/true/' 's/n<spill-write/true/'; do
   sed "$mutation" src/limits.hpp > build/mutant/limits.hpp
   code=0; reject build/mutant/proof.cpp > build/mutant/log || code=$?
   test "$code" = 10 && grep -q 'VERIFICATION FAILED' build/mutant/log || { cat build/mutant/log; exit 1; }
   echo "Rejected $mutation"
 done
 cp src/limits.hpp build/mutant/
-for mutation in 's/t<=token/t<token/' 's/||state!=Closed//' 's/state!=Ready/false/' 's/at!=offset/false/g' 's/state=Taken/state=Ready/' 's/round>3/false/' 's/round!=probe/false/' 's/++probe/probe=0/' 's/previous=at/previous=0/' 's/to<=at/to<at/' 's/to>size/false/' 's/to==size/false/' 's/if(t==token)/if(true)/'; do
+for mutation in 's/t<=token/t<token/' 's/||state!=Closed//' 's/state!=Ready/false/' 's/state=Taken/state=Ready/' 's/round>6/false/' 's/round!=probe/false/' 's/previous=at/previous=0/' 's/to<=at/to<at/' 's/to>size/false/' 's/to==size/false/' 's/if(t==token)/if(true)/' 's/b==0x2019||b==0x2018/b==0x2018/' 's/b==0x201C||b==0x201D/b==0x201D/' 's/b==0x00A0/b==0x0020/' 's/return 4;/return 1;/' 's/(acc|bit)&4u?4u:(acc|bit)/acc|bit/'; do
   sed "$mutation" src/cursor.hpp > build/mutant/cursor.hpp
   code=0; reject build/mutant/proof.cpp > build/mutant/log || code=$?
   test "$code" = 10 && grep -q 'VERIFICATION FAILED' build/mutant/log || { cat build/mutant/log; exit 1; }
   echo "Rejected $mutation"
+done
+reject_cursor_site() {
+  sed "$1" src/cursor.hpp > build/mutant/cursor.hpp
+  test "$(diff -U0 src/cursor.hpp build/mutant/cursor.hpp | grep -c '^-[^-]')" = 1
+  code=0; reject build/mutant/proof.cpp > build/mutant/log || code=$?
+  test "$code" = 10 && grep -q 'VERIFICATION FAILED' build/mutant/log &&
+    grep -A2 '^Violated property:' build/mutant/log | grep -Fq -e "$2" -e "${3:-$2}" || { cat build/mutant/log; exit 1; }
+  echo "Rejected $1"
+}
+reject_cursor_site '/if(state!=Ready/s/at!=offset/false/' 'accepted==(c.state==Cursor::Ready'
+reject_cursor_site '/if(state!=Taken.*round/s/at!=offset/false/' 'entered==(c.state==Cursor::Taken'
+reject_cursor_site '/if(state!=Taken.*to<=at/s/at!=offset/false/' 'sent==(c.state==Cursor::Taken'
+for mutation in 's/return web\&\&offset/return offset/' 's/offset>=sent/true/' 's/offset>=sent/offset>sent/' 's/(a==.*)\&\&substitutionBit(a,b)==1/substitutionBit(a,b)==1/' 's/substitutionBit(a,b)==1/substitutionBit(a,b)!=0/'; do
+  reject_cursor_site "$mutation" 'smart==(web&&at>=c.previous&&forward)'
+done
+reject_cursor_site '/bool inspect(/,/^    }/s/++probe/probe=0/' 'd.probe==(entered?'
+reject_cursor_site '/bool confirmOnce(/,/^    }/s/++probe/probe=0/' 'd.probe==(confirmed?'
+reject_cursor_site '/previous=at/s/probe=0/probe=1/' 'd.probe==0'
+for mutation in 's/state!=Closed||!size/!size/' 's/||!size||offset/||offset/' 's/||offset!=size||/||/' 's/t!=token||retry/retry/' 's/retry>3/retry>2/'; do
+  reject_cursor_site "$mutation" 'confirmed==(isClosed'
+done
+reject_cursor_site 's/probe!=3-retry/false/' 'confirmed==(isClosed' '!repeat'
+for mutation in 's/return enabled\&\&from/return from/' 's/from!=to/true/' 's/from==39||from==0x2018/from==39/' 's/to==0x2018||to==0x2019/to==0x2018||to==34/' 's/from==34||from==0x201C/from==39||from==0x201C/' 's/to==0x201C||to==0x201D/to==0x201C||to==34/'; do
+  reject_cursor_site "$mutation" 'contextual==(web&&(forward||turn))'
 done
 cp src/cursor.hpp build/mutant/
 for mutation in 's/tapTime=300/tapTime=301/' 's/p.token!=g.token/false/' 's/if(!valid)return Effect::Cancel;/if(false)return Effect::Cancel;/' 's/if(!release)return Effect::None;/if(false)return Effect::None;/' 's/g.phase==Live\&\&release/release/' 's/if(!valid)return Effect::None;/if(false)return Effect::None;/'; do

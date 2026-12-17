@@ -81,7 +81,7 @@ if __name__ == "__main__":
     base = Path.home() / "Library" / "Application Support"
     model = "parakeet-unified-en-0.6b"
     try:
-        sys.exit(install(base / "Yap C++" / "Models" / model, base / "FluidAudio" / "Models" / model, manifest(), args.check))
+        sys.exit(install(base / "com.iamnbutler.yap" / "Models" / model, base / "FluidAudio" / "Models" / model, manifest(), args.check))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print("Parakeet installation stopped.", error, file=sys.stderr)
         sys.exit(2)

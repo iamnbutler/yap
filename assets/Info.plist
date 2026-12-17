@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.yap.cpp</string>
-<key>CFBundleName</key><string>Yap C++</string>
-<key>CFBundleDisplayName</key><string>Yap C++</string>
-<key>CFBundleExecutable</key><string>yap-cpp</string>
+<key>CFBundleIdentifier</key><string>com.iamnbutler.yap</string>
+<key>CFBundleName</key><string>Yap</string>
+<key>CFBundleDisplayName</key><string>Yap</string>
+<key>CFBundleExecutable</key><string>yap</string>
 <key>CFBundleIconFile</key><string>Yap.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>28</string>
-<key>CFBundleShortVersionString</key><string>0.23.0</string>
+<key>CFBundleVersion</key><string>37</string>
+<key>CFBundleShortVersionString</key><string>0.25.0</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

@@ -208,7 +208,7 @@ struct Revision {
         size_t a=scalarStart(now,locate(lo,false)),b=lo==hi?a:scalarStart(now,locate(hi,true));
         return {a,std::max(a,b)};
     }
-    void apply(std::vector<Piece>& p)const {
+    bool apply(std::vector<Piece>& p)const {
         string now;for(const auto& v:p)now+=v.text;
         auto [a,b]=range(now);
         size_t negate=0;
@@ -247,6 +247,7 @@ struct Revision {
         if(negate<literal.size())next.push_back({literal.substr(negate),true,false});
         copy(b,now.size());
         p.swap(next);
+        return b==now.size();
     }
 };
 struct Session {
@@ -296,13 +297,13 @@ struct Session {
         r.follow=std::move(text);r.complete=done;r.version=version;
         return true;
     }
-    std::vector<Piece> parts(bool clean=false) const {
+    std::vector<Piece> parts(bool clean=false,bool *atTail=nullptr) const {
         std::vector<Piece> p;
         auto add=[&](string s,bool typed,bool pending=false){
             if(s.empty())return;
             if(!p.empty()){
                 char previous=p.back().text.back();
-                if(!space(previous)&&!space(s.front())&&!in(previous,"([{$")&&!in(s.front(),".,:;?!)]}"))
+                if(!(typed&&p.back().typed)&&!space(previous)&&!space(s.front())&&!in(previous,"([{$")&&!in(s.front(),".,:;?!)]}"))
                     p.push_back({" "});
             }
             p.push_back({std::move(s),typed,pending});
@@ -319,7 +320,9 @@ struct Session {
                 if(candidate!=local){s=std::move(candidate);joined=true;justTail=false;}
             }
             if(s.empty())continue;
-            if(!p.empty()&&v.typed&&!p.back().typed && p.back().text.ends_with('.') && !p.back().text.ends_with("..") && p.back().text.size()>1)
+            if(!p.empty()&&v.typed&&!p.back().typed && p.back().text.size()>1 &&
+               ((p.back().text.ends_with('.')&&!p.back().text.ends_with(".."))||
+                (in(s.front(),"?!")&&p.back().text.back()==s.front()&&p.back().text[p.back().text.size()-2]!=s.front())))
                 p.back().text.pop_back();
             if(!v.typed){
                 if(p.empty()&&s[0]>='a'&&s[0]<='z')s[0]-=32;
@@ -339,7 +342,9 @@ struct Session {
         }
         if(clean&&!p.empty()&&!p.back().typed&&p.back().text.ends_with(','))p.back().text.back()='.';
         bool period=clean&&!p.empty()&&!p.back().typed&&!in(p.back().text.back(),".?!:;)]}\"'");
-        for(const auto &e:edits)e.apply(p);
+        bool tail=false;
+        for(const auto &e:edits)tail=e.apply(p);
+        if(atTail)*atTail=tail;
         if(period&&!p.empty()&&!in(p.back().text.back(),".?!:;)]}\"'")&&
            std::any_of(p.begin(),p.end(),[](auto& part){return !part.typed&&!strip(part.text).empty();})){
             if(p.back().typed)p.push_back({"."});else p.back().text+='.';
@@ -380,7 +385,7 @@ struct Tape {
     }
     void reset(double rate){*this=Tape{};setRate(rate);}
     void key(){
-        typing=waiting=true;roll.clear();
+        matches=contour=voicing=0;typing=waiting=true;roll.clear();
         if(bins)bars[(bins-1)%capacity].typed=true;
     }
     double seconds()const{return frames/hz;}
@@ -401,9 +406,41 @@ struct Tape {
         }
         return true;
     }
-    bool returned() const {
+    double energy=0;float maxPeak=0;unsigned editHits=0;int firstRestart=-1,lastRestart=-1;
+    unsigned matches=0,contour=0,voicing=0,candidates=0,pitched=0,firstGate=0,restarts=0;
+    bool evidence(unsigned n,float floor,float high){
+        if(width<80||n<4||high<.00003f||high<floor*1.25f)return false;
+        float x[320],energy=0,smooth=0,raw=0;
+        auto audio=roll.data()+roll.size()-4*width;
+        for(int j=0;j<320;j++){
+            int a=j*width/80,b=(j+1)*width/80;
+            float sum=0;
+            for(int i=a;i<b;i++){sum+=audio[i];raw+=audio[i]*audio[i];}
+            x[j]=sum/(b-a);
+            energy+=x[j]*x[j];
+            if(j)smooth+=x[j]*x[j-1];
+        }
+        if(energy<1.e-9f||energy*width<raw*80*.85f)return false;
+        if(smooth>energy*.77f)matches|=1;
+        if(smooth<energy*.55f)return false;
+        float best=0,fast=0,opposite=0;
+        for(int lag=6;lag<=108;lag++){
+            float prod=0,power=0;
+            for(int i=lag;i<320;i++){
+                float a=x[i],b=x[i-lag];
+                prod+=a*b;power+=a*a+b*b;
+            }
+            float &score=lag<20?fast:best;
+            if(power>energy*.65f){
+                if(prod*2>power*score)score=prod*2/power;
+                if(prod*2<power*opposite)opposite=prod*2/power;
+            }
+        }
+        return best>.42f&&best>fast+.12f&&fast<.78f&&best+opposite>.09f;
+    }
+    bool returned() {
         unsigned n=std::min<unsigned>(roll.size()/width,22);
-        if(n<6)return false;
+        if(n<4)return false;
         float levels[22],high=0;
         for(unsigned i=0;i<n;++i){
             levels[i]=ago(i).rms;
@@ -418,7 +455,27 @@ struct Tape {
             if(level>floor*1.61f)heard|=1u<<i;
             if(level>high*.21f)strong|=1u<<i;
         }
-        return canResume(heard,strong,high>floor*2.15f);
+        matches<<=1;voicing=(voicing<<1)|evidence(n,floor,high);
+        contour=(contour<<1)|canResume(heard,strong,high>floor*2.15f);
+        if(typing)editHits+=contour&1u;
+        candidates+=contour&1u;pitched+=voicing&1u;
+        if(n<6||!(contour&1023u))return false;
+        unsigned rising=0,lasting=0,build=0,flat=0;
+        for(unsigned i=0;i+1<std::min(n,16u);i++){
+            float a=ago(i).rms,b=ago(i+1).rms;
+            if(a>floor*1.6f&&a>high*.18f){
+                ++lasting;
+                if(a>=b*.96f&&a<=b*1.04f&&a>=high*.65f)++flat;
+                if(a>b*1.12f&&a<b*2.5f)++rising;
+                if(i+2<n){
+                    float c=ago(i+2).rms;
+                    if(a>=b*.91f&&b>=c*.91f&&a>=c*.98f&&a<=b*2.5f&&b<=c*2.5f)++build;
+                }
+            }
+        }
+        bool pitch=std::popcount(voicing&255u)>=2;
+        bool low=std::popcount(matches&255u)>=3;
+        return startSpeech(n,contour,pitch,low,high>3*floor,rising,build,lasting,flat);
     }
     template<class Push> void feed(std::span<const float> a,Push push) {
         size_t offset=0;
@@ -430,6 +487,7 @@ struct Tape {
             else push(x,false);
             offset+=n;count+=n;frames+=n;
             if(count!=width)continue;
+            energy+=sum;maxPeak=std::max(maxPeak,peak);
             float rms=std::sqrt(sum/width);
             if(bins>=5&&(bins%5)==0){
                 float floor[80];
@@ -441,7 +499,9 @@ struct Tape {
             bars[bins++%capacity]={rms,peak,typing};
             if(waiting){
                 if(returned()){
-                    typing=waiting=false;
+                    if(!firstGate)firstGate=unsigned(std::lround(1000*seconds()));
+                    if(typing){lastRestart=int(std::lround(1000*seconds()));if(!restarts)firstRestart=lastRestart;}
+                    restarts+=typing;typing=waiting=false;
                     size_t keep=std::min(roll.size(),size_t(width*46));
                     while(keep>=size_t(width*21)&&ago(int(keep/width)-1).rms<.000015f)keep-=width;
                     push(std::span<const float>(roll).last(keep),true);

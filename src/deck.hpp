@@ -38,6 +38,7 @@ static void box(double x,double y,double w,double h,double r,unsigned c,double a
 static void disc(double x,double y,double r,unsigned c,double a=1){
     [ink(c,a) setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x-r,y-r,2*r,2*r)] fill];
 }
+#if !YAP_DISTRIBUTION
 static void ring(double x,double y,double r,double w,unsigned c,double a=1){
     [ink(c,a) setStroke];auto b=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x-r,y-r,2*r,2*r)];b.lineWidth=w;[b stroke];
 }
@@ -45,6 +46,7 @@ static void shade(double x,double y,double w,double h,double r,unsigned a,unsign
     auto brush=[[NSGradient alloc]initWithStartingColor:ink(a) endingColor:ink(b)];
     [brush drawInBezierPath:[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,y,w,h) xRadius:r yRadius:r] angle:90];
 }
+#endif
 static NSFont* mono(double size,double weight=NSFontWeightMedium){
     static NSString *family=[]()->NSString*{
         for(NSString *name in @[@"Berkeley Mono",@"Berkeley Mono Variable",@"Mona Sans Mono"]){
@@ -62,6 +64,7 @@ static void label(NSString *s,double x,double y,NSFont *font,unsigned color,doub
     auto a=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(color),NSKernAttributeName:@(tracking)};
     [s drawAtPoint:NSMakePoint(x-align*[s sizeWithAttributes:a].width,y) withAttributes:a];
 }
+#if !YAP_DISTRIBUTION
 static void reel(double x,double y,double angle,double progress) {
     disc(x,y+1,27,0x030405);
     ring(x,y,26.5,1,0x424341);
@@ -83,10 +86,11 @@ static void reel(double x,double y,double angle,double progress) {
     ring(x,y,23.2,2,0xdad5c8);
     disc(x,y,4,0x494a47);disc(x,y,2.3,0x121313);
 }
-static NSMutableAttributedString* transcript(const Session& s,Mode m) {
+#endif
+static NSMutableAttributedString* transcript(const Session& s,Mode m,bool *atTail=nullptr) {
     auto full=[[NSMutableAttributedString alloc]init];
     auto p=[NSMutableParagraphStyle new];p.minimumLineHeight=lineStep;p.maximumLineHeight=lineStep;p.lineBreakMode=NSLineBreakByWordWrapping;
-    for(auto &v:s.parts(m==Done||m==Hold)){
+    for(auto &v:s.parts(m==Done||m==Hold,atTail)){
         auto font=mono(bodySize,v.typed?NSFontWeightSemibold:NSFontWeightRegular);
         auto a=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(v.typed?bright:v.volatileText?0xf6f4f0:phosphor),NSShadowAttributeName:optics::bloom(),NSParagraphStyleAttributeName:p,NSLigatureAttributeName:@0};
         [full appendAttributedString:[[NSAttributedString alloc]initWithString:ns(v.text) attributes:a]];
@@ -149,6 +153,7 @@ static NSBitmapImageRep *baked(double h){
     if(!plate)plate=assembled(h);
     return plate;
 }
+#if !YAP_DISTRIBUTION
 static bool storeFaces(NSString *dir){
     if(!sources())return false;
     NSMutableData *all=[NSMutableData data];
@@ -165,6 +170,7 @@ static bool storeFaces(NSString *dir){
     auto bytes=[all compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZFSE error:nil];
     return [bytes writeToFile:[dir stringByAppendingPathComponent:@"Deck.lzfse"] atomically:YES];
 }
+#endif
 static bool cached=false;
 static bool loadFaces(){
     auto url=[NSBundle.mainBundle URLForResource:@"Deck" withExtension:@"lzfse"];
@@ -194,6 +200,7 @@ static bool appearance(){
     for(unsigned k:{0,1}){panels[k]=nil;optics::stack[k]={};}
     return sources();
 }
+#if !YAP_DISTRIBUTION
 static bool checkFaces(){
     if(!cached||!sources())return false;
     for(unsigned k:{0,1}){
@@ -211,6 +218,7 @@ static bool checkFaces(){
     puts("Built-in case and optics match the complete render at both heights");
     return true;
 }
+#endif
 static void housing(double height){
     if(height!=panelHeight(5)&&height!=panelHeight(6)){assemble(height);return;}
     [baked(height) drawInRect:NSMakeRect(0,0,frameWidth,height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -288,6 +296,7 @@ static NSBitmapImageRep *bitmap(double w,double h,double scale,void (^paint)(voi
     paint(); [NSGraphicsContext restoreGraphicsState];
     return b;
 }
+#if !YAP_DISTRIBUTION
 static void png(NSString *path,double w,double h,double scale,void (^paint)(void)){
     auto b=bitmap(w,h,scale,paint);
     if(![[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}]writeToFile:path atomically:YES])abort();
@@ -304,4 +313,5 @@ static void icon(NSString* dir){
         });
     }
 }
+#endif
 }

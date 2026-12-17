@@ -1,4 +1,4 @@
-# Yap C++
+# Yap
 
 Speak into the app you’re already using. Pause to type a filename, select a word to fix it, then keep talking. The tape deck shows the sentence as it takes shape.
 
@@ -6,13 +6,11 @@ Speak into the app you’re already using. Pause to type a filename, select a wo
 
 ## Get started
 
-You need a Mac with macOS 26 or later, Xcode with its Metal Toolchain, and an on-device language supported by Apple Speech. This build has been tested on Apple silicon. Run the following in the project directory.
+Yap runs on Apple silicon Macs with macOS 26 or later. Choose an on-device language supported by Apple Speech.
 
-```sh
-make run
-```
+Download **Yap.dmg** from [GitHub Releases](https://github.com/iamnbutler/yap/releases) when a stable build is available. Open the disk image, drag **Yap** to **Applications**, then eject the image and open **Yap**. The tape icon appears in the menu bar. If you already have an older app called Yap, quit it and move it aside before dragging in the new copy.
 
-This builds, signs, installs and opens **/Applications/Yap C++.app**. Quit an earlier copy before updating. If Xcode cannot find the Metal compiler, run `xcodebuild -downloadComponent MetalToolchain`. The build uses an Apple Development identity if available. Use `make run ID=-` to sign locally.
+<img src="assets/installer.png" width="528" alt="Finder window styled like a cassette. Drag Yap from the left reel to the Applications folder on the right.">
 
 1. Open the tape deck in the menu bar. Choose **Prepare Apple Speech Model** if the speech asset is missing.
 2. Choose **Allow Accessibility** or **Allow Device Control and Data Access** in that menu and enable Yap in **System Settings → Privacy & Security**. To work without direct insertion, use **Start Dictation** and **Copy Last Transcript** from the menu.
@@ -29,6 +27,14 @@ This builds, signs, installs and opens **/Applications/Yap C++.app**. Quit an ea
 If a short, unedited recording sounds like steady background noise, Yap can hold the result and leave the field alone. A very quiet reply can look like noise. Choose **Copy Last Transcript** in the menu to recover it. This check uses changes in sound level on your Mac and skips typed or edited takes and Voice Check.
 
 When you finish, Yap checks the active window and field. It replaces the selection when possible. It never presses Return in the destination. If a field cannot confirm an insertion, check the field before using **Copy Last Transcript**. Yap won’t retry an uncertain write automatically.
+
+### Recover a missed insertion
+
+**Copy Last Transcript** gives you the most recent text still in memory. For a longer safety net, open **Audio Recovery** in the menu bar and turn it on before dictating. Pick a recording by time, choose **Recover Text**, review the result and choose **Copy**. This runs Apple Speech locally. It can produce different words on a second pass. You can also listen, reveal the original WAV or delete a recording.
+
+### Updates
+
+The download from GitHub checks daily for stable updates. **Automatic Updates → Install on Quit** is the default. Choose **Notify Me** to review updates or **Off** to stop scheduled checks. **Check for Updates…** runs a manual check. Finish your take and close open Yap windows before updating.
 
 ## Recognition
 
@@ -59,10 +65,18 @@ Yap keeps repetitions, filler words and spacing inside quoted speech when the re
 
 ## Privacy
 
-- Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/Yap C++/`. It does not log audio or transcripts.
+- Yap keeps the last transcript in memory until another replaces it or the app quits. It saves dictionary entries and numeric Voice Check results (word errors, timing, duration, level and recognition source) under `~/Library/Application Support/com.iamnbutler.yap/`. It never logs transcripts.
+- **Audio Recovery** is off by default. If enabled, it saves up to the last ten normally stopped dictations as owner-only WAVs outside backups on this Mac. Failed recognition and delivery can leave a recording. Canceled gestures and practice runs do not. Turning recovery off clears the files. No recording or recovery preview is sent anywhere.
+- **Automatic Updates** contacts GitHub for a signed feed and downloads. Sparkle system profiling is disabled. The update request contains no dictation, typed text or app context.
 - A bare Option press can start a short local buffer after 65 ms. A shortcut or click cancels that buffer. Recognition and optional streaming begin after the recording gesture is confirmed.
 - **Live OpenAI Corrections** is optional. Enabling it streams new speech and a fixed set of technical spellings to [OpenAI Realtime transcription](https://developers.openai.com/api/docs/guides/realtime-transcription/). Typed edits, personal dictionary entries, surrounding text and previous takes stay local. Spoken words are part of the audio. Leave this off for local-only dictation.
 - The optional connection can use an existing `OPENAI_API_KEY` item in the login keychain for the current account, or an environment value when launched with `YAP_OPENAI=1`. Yap saves only the preference and finishes without waiting for the network.
+
+## Build from source
+
+Use Xcode with its Metal Toolchain. If Xcode cannot find the Metal compiler, run `xcodebuild -downloadComponent MetalToolchain`. From the project directory, `make run` builds and opens `build/Yap.app`. Use `make run ID=-` for ad hoc signing. Quit other copies first. Source builds omit the updater.
+
+The [release guide](release/README.md) covers Developer ID signing, Apple notarization, the Finder layout, signed Sparkle updates and GitHub verification.
 
 ## Verify
 
