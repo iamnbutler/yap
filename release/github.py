@@ -113,8 +113,10 @@ def publish(seal):
     item = draft()
     require(fingerprint(item, oid) == seal, "Draft changed after the macOS checks")
     require(all(asset["state"] == "uploaded" for asset in item["assets"]), "Assets not ready")
-    public = api("releases/"+str(item["id"]), {"draft":False, "make_latest":"true"})
-    require(not public["draft"] and not public["prerelease"], "Publication failed")
+    public = api("releases/"+str(item["id"]), {"tag_name":tag(), "target_commitish":oid,
+                 "draft":False, "prerelease":False, "make_latest":"true"})
+    require(not public["draft"] and not public["prerelease"] and public["id"]==item["id"]
+            and public["tag_name"]==tag(), "Published release identity changed. Check GitHub before announcing.")
     print("Published", public["html_url"])
     public_checks(oid, item)
 

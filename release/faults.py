@@ -16,10 +16,12 @@ def promotion(folder, oid, draft, seal):
     env = dict(GITHUB_ACTIONS="true", GITHUB_REPOSITORY=github.REPO, GITHUB_EVENT_NAME="workflow_dispatch",
                GITHUB_REF="refs/heads/main", GITHUB_SHA=oid, PUBLISH="true")
     events = []
+    returned_tag = draft["tag_name"]
     def pretend(resource, data=None):
-        if resource=="releases/"+str(draft["id"]) and data==dict(draft=False,make_latest="true"):
+        if resource=="releases/"+str(draft["id"]) and data==dict(tag_name=draft["tag_name"],target_commitish=oid,
+                                                                 draft=False,prerelease=False,make_latest="true"):
             events.append("publish")
-            return dict(draft,draft=False,html_url="test")
+            return dict(draft,draft=False,tag_name=returned_tag,html_url="test")
         if resource=="commits/"+tag():
             return {"sha":oid}
         if resource=="releases/latest":
@@ -44,6 +46,13 @@ def promotion(folder, oid, draft, seal):
                 else:
                     raise SystemExit("Accepted invalid workflow input: "+key)
                 require(not events,"Publishing started with incorrect "+key)
+        returned_tag = "untagged-test"
+        with patch.dict(os.environ,env):
+            rejected("substituted GitHub tag", lambda:github.publish(seal),
+                     "Published release identity changed. Check GitHub before announcing.")
+        require(events==["publish"], "Unrecognized release went to public checks")
+        events.clear()
+        returned_tag = draft["tag_name"]
         with patch.dict(os.environ,env), contextlib.redirect_stdout(io.StringIO()):
             github.publish(seal)
         require(events==["publish",*ASSETS],"Incomplete publication verification")
