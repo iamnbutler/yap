@@ -39,6 +39,9 @@ async function offerMacBuild() {
   document.querySelector("#requirements").textContent = "v" + version + "  ·  macOS 26+  ·  Apple silicon"
   document.querySelector("#guide span").textContent = "Setup guide"
   document.querySelector("#install-title").textContent = "Install Yap on your Mac"
-  document.querySelector("#install").textContent = "Open the downloaded disk image and drag Yap into Applications. Eject the disk image, then open Yap from Applications."
+  document.querySelector("#install").textContent = "Open the disk image and drag Yap to Applications. Eject the image and open Yap. Updates install when you quit. You can change this in Automatic Updates."
+  const instructions = document.querySelector("#instructions")
+  instructions.href = "https://github.com/iamnbutler/yap#get-started"
+  instructions.textContent = "Installation and updates ↗"
 }
 offerMacBuild().catch(() => {})

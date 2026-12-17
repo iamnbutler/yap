@@ -57,8 +57,8 @@
   <h2 id="start">Get started</h2>
   <ol>
    <li><h3 id="install-title">Build Yap on your Mac</h3>
-    <p id="install">Install Xcode and its Metal Toolchain. Unzip the source, open the project folder in Terminal and run <code>make run</code>. This builds and signs Yap locally, installs it in Applications and opens it.</p>
-    <a href="https://github.com/iamnbutler/yap#get-started" class="more">Full build instructions ↗</a>
+    <p id="install">Install Xcode and its Metal Toolchain. Unzip the source, open the project folder in Terminal and run <code>make run</code>. This builds and signs a local copy, then opens it from the build folder.</p>
+    <a id="instructions" href="https://github.com/iamnbutler/yap#build-from-source" class="more">Full build instructions ↗</a>
    </li>
    <li><h3>Open the tape deck in the menu bar</h3>
     <p>Choose <b>Prepare Apple Speech Model</b> if your language needs a download. For the Option shortcut and direct insertion, allow Accessibility in System Settings. On macOS 27 this is called Device Control and Data Access.</p>
@@ -73,8 +73,10 @@
   <h2 id="local">Privacy</h2>
   <div>
    <h3>On your Mac by default</h3>
-   <p>Apple Speech runs on your device. Yap keeps your last transcript in memory until the next one replaces it or you quit. It doesn’t log audio or transcripts.</p>
+   <p>Apple Speech runs on your device. Yap keeps your last transcript in memory until the next one replaces it or you quit. It never logs transcripts.</p>
+   <p><b>Audio Recovery</b> is off by default. Turn it on to keep up to ten recent recordings on this Mac and recover text offline. Turning it off deletes the recordings.</p>
    <p>If you turn on <b>Live OpenAI Corrections</b>, Yap streams new speech and a fixed list of technical spellings to OpenAI. This is off by default. Your typing, edits, dictionary, app context and past takes stay on your Mac.</p>
+   <p>The Mac download checks GitHub for signed updates. The update check sends no dictation or system profile. Choose <b>Automatic Updates → Off</b> in the menu bar to stop scheduled checks.</p>
    <a class="more" href="https://github.com/iamnbutler/yap#privacy">Privacy details ↗</a>
   </div>
  </section>
